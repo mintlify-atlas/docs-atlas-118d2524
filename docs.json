@@ -92,7 +92,8 @@
             "group": "Token System",
             "pages": [
               "api/tokens",
-              "api/token-utilities"
+              "api/token-utilities",
+              "api/text-utils"
             ]
           },
           {

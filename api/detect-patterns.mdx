@@ -132,6 +132,139 @@ const config2 = suggestPatternConfig(detected2);
 
 ---
 
+## generateTemplateFromText
+
+### Function Signature
+
+```typescript
+export const generateTemplateFromText = (
+    text: string,
+    detected: DetectedPattern[]
+): string;
+```
+
+Generates a template string with token placeholders from detected patterns. Replaces matched text segments with their corresponding `{{token}}` syntax.
+
+### Parameters
+
+<ParamField path="text" type="string" required>
+  The original text containing the patterns
+</ParamField>
+
+<ParamField path="detected" type="DetectedPattern[]" required>
+  Array of detected patterns from `detectTokenPatterns()`, sorted by position
+</ParamField>
+
+### Return Value
+
+<ResponseField name="template" type="string">
+  Template string with `{{token}}` placeholders in place of matched text. Non-matched text is preserved as-is.
+</ResponseField>
+
+### Example
+
+```typescript
+import { detectTokenPatterns, generateTemplateFromText } from 'flappa-doormal';
+
+const text = '٣٤ - حدثنا محمد';
+const detected = detectTokenPatterns(text);
+const template = generateTemplateFromText(text, detected);
+// "{{raqms}} {{dash}} {{naql}} محمد"
+
+const text2 = 'باب الإيمان';
+const detected2 = detectTokenPatterns(text2);
+const template2 = generateTemplateFromText(text2, detected2);
+// "{{bab}} الإيمان"
+```
+
+### Notes
+
+- Only replaces text at positions indicated by `detected` patterns
+- Preserves spacing and non-matched text exactly as in the original
+- Patterns must be sorted by position (ascending) for correct replacement
+- Useful for generating templates from user-highlighted text in UIs
+
+---
+
+## analyzeTextForRule
+
+### Function Signature
+
+```typescript
+export const analyzeTextForRule = (text: string): {
+    template: string;
+    config: {
+        patternType: 'lineStartsWith' | 'lineStartsAfter';
+        fuzzy: boolean;
+        metaType?: string;
+    };
+};
+```
+
+Convenience function that combines pattern detection, template generation, and config suggestion into a single call. Equivalent to running `detectTokenPatterns` → `generateTemplateFromText` → `suggestPatternConfig`.
+
+### Parameters
+
+<ParamField path="text" type="string" required>
+  The text to analyze (typically a single line or example segment)
+</ParamField>
+
+### Return Value
+
+<ResponseField name="result" type="object">
+  Complete rule suggestion with template and configuration
+  
+  <ResponseField name="template" type="string">
+    Generated template with `{{token}}` placeholders (e.g., `"{{raqms}} {{dash}} {{naql}}"`)
+  </ResponseField>
+  
+  <ResponseField name="config" type="object">
+    <ResponseField name="patternType" type="'lineStartsWith' | 'lineStartsAfter'">
+      Recommended pattern type
+    </ResponseField>
+    
+    <ResponseField name="fuzzy" type="boolean">
+      Whether to enable fuzzy matching
+    </ResponseField>
+    
+    <ResponseField name="metaType" type="string" optional>
+      Suggested metadata type field value
+    </ResponseField>
+  </ResponseField>
+</ResponseField>
+
+### Example
+
+```typescript
+import { analyzeTextForRule } from 'flappa-doormal';
+
+const result = analyzeTextForRule('٣٤ - حدثنا محمد');
+// {
+//   template: "{{raqms}} {{dash}} {{naql}} محمد",
+//   config: {
+//     patternType: 'lineStartsAfter',
+//     fuzzy: false,
+//     metaType: 'hadith'
+//   }
+// }
+
+// Use the result to build a rule:
+const rule = {
+  [result.config.patternType]: [result.template],
+  fuzzy: result.config.fuzzy,
+  meta: { type: result.config.metaType },
+};
+```
+
+### Use Cases
+
+- **Quick prototyping**: Get a suggested rule from a single example line
+- **UI tools**: Generate rules when users paste example text
+- **Interactive documentation**: Show auto-generated rules in live examples
+- **Migration tools**: Analyze existing markers to suggest modern templates
+
+---
+
 ## Full Workflow Example
 
 Combine both functions to auto-generate a complete rule from highlighted text:

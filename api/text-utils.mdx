@@ -1,0 +1,285 @@
+---
+title: Text Utility Functions
+description: Low-level text processing and escaping utilities for pattern building
+---
+
+## makeDiacriticInsensitive
+
+### Function Signature
+
+```typescript
+export const makeDiacriticInsensitive = (text: string): string;
+```
+
+Transforms Arabic text into a regex pattern that matches regardless of diacritics (harakat/tashkeel) or character variations. This is the core function powering fuzzy matching in flappa-doormal.
+
+### Parameters
+
+<ParamField path="text" type="string" required>
+  Arabic text to make diacritic-insensitive. Can include regex metacharacters.
+</ParamField>
+
+### Return Value
+
+<ResponseField name="pattern" type="string">
+  Regex pattern string that matches the input text with or without diacritics
+</ResponseField>
+
+### Example
+
+```typescript
+import { makeDiacriticInsensitive } from 'flappa-doormal';
+
+// Basic usage
+const pattern = makeDiacriticInsensitive('حدثنا');
+// Returns a regex that matches: حدثنا, حَدَّثَنَا, حَدَّثَنَآ, etc.
+
+// Use in a regex
+const regex = new RegExp(pattern);
+regex.test('حدثنا');      // true
+regex.test('حَدَّثَنَا');  // true
+regex.test('حَدَّثَنَآ');  // true
+```
+
+### What Gets Matched
+
+The function creates character classes that match:
+
+**Diacritic variations:**
+- Fatha (َ), Damma (ُ), Kasra (ِ)
+- Shadda (ّ), Sukun (ْ), Tanween variants
+- Optional diacritics at any position
+
+**Character equivalences:**
+- ا, آ, أ, إ (alif variants)
+- ة, ه (ta marbuta / ha)
+- ى, ي (alif maqsura / ya)
+
+### Notes
+
+<Warning>
+This function should be applied to Arabic text BEFORE wrapping in regex groups. Applying it to text with regex metacharacters like `(`, `)`, `?`, `<`, `>` will corrupt the pattern.
+</Warning>
+
+- Used internally when `fuzzy: true` is set on rules
+- Automatically applied to tokens like `{{bab}}`, `{{kitab}}`, `{{naql}}` when fuzzy is enabled
+- Performance impact is minimal for most use cases
+- NOT applied to `regex` or `template` pattern types (only `lineStartsWith`, `lineStartsAfter`, `lineEndsWith`)
+
+### Manual Fuzzy Matching
+
+```typescript
+import { makeDiacriticInsensitive } from 'flappa-doormal';
+
+// For custom regex patterns
+const fuzzyPattern = makeDiacriticInsensitive('كتاب') + '\\s+[أ-ي]+';
+const regex = new RegExp(`^${fuzzyPattern}`, 'u');
+
+// Test it
+regex.test('كتاب الصلاة');     // true
+regex.test('كِتَابُ الصلاة');  // true
+regex.test('كِتَٰبُ الصلاة');  // true
+```
+
+---
+
+## escapeRegex
+
+### Function Signature
+
+```typescript
+export const escapeRegex = (text: string): string;
+```
+
+Escapes all regex metacharacters in plain text so it can be safely used in regex patterns.
+
+### Parameters
+
+<ParamField path="text" type="string" required>
+  Plain text to escape for use in regex patterns
+</ParamField>
+
+### Return Value
+
+<ResponseField name="escaped" type="string">
+  Text with all regex metacharacters escaped with backslashes
+</ResponseField>
+
+### Example
+
+```typescript
+import { escapeRegex } from 'flappa-doormal';
+
+const escaped = escapeRegex('(أ) - كتاب');
+// "\\(أ\\) - كتاب"
+
+// Use in a regex
+const regex = new RegExp(`^${escaped}`);
+regex.test('(أ) - كتاب');  // true
+regex.test('(ب) - كتاب');  // false
+```
+
+### Escaped Characters
+
+Escapes these regex metacharacters: `\ ^ $ * + ? . ( ) [ ] { } |`
+
+### Use Cases
+
+- Building patterns from user input
+- Combining literal text with token patterns
+- Creating safe regex patterns for validation
+
+```typescript
+import { escapeRegex } from 'flappa-doormal';
+
+// Combine literal text with token patterns
+const userInput = '(أ):';
+const safe = escapeRegex(userInput);
+const pattern = `^${safe}\\s+{{naql}}`;
+// "^\\(أ\\):\\s+{{naql}}"
+```
+
+---
+
+## escapeTemplateBrackets
+
+### Function Signature
+
+```typescript
+export const escapeTemplateBrackets = (pattern: string): string;
+```
+
+Auto-escapes parentheses `()` and square brackets `[]` that appear OUTSIDE of `{{token}}` delimiters. This enables intuitive template syntax where literal brackets don't need manual escaping.
+
+### Parameters
+
+<ParamField path="pattern" type="string" required>
+  Template pattern with `{{token}}` placeholders
+</ParamField>
+
+### Return Value
+
+<ResponseField name="escaped" type="string">
+  Pattern with brackets escaped outside token delimiters
+</ResponseField>
+
+### Example
+
+```typescript
+import { escapeTemplateBrackets } from 'flappa-doormal';
+
+// Brackets outside tokens are escaped
+const escaped = escapeTemplateBrackets('({{harf}}): ');
+// "\\({{harf}}\\): "
+
+// Brackets inside tokens are preserved
+const escaped2 = escapeTemplateBrackets('{{raqms}} [{{dash}}]');
+// "{{raqms}} \\[{{dash}}\\]"
+```
+
+### Processing Order
+
+This function is automatically applied in `lineStartsWith`, `lineStartsAfter`, `lineEndsWith`, and `template` pattern types:
+
+1. `escapeTemplateBrackets()` escapes `()[]` outside `{{...}}`
+2. `expandTokensWithCaptures()` expands tokens to regex patterns (preserving `[]` in character classes)
+3. Fuzzy transform applied if enabled
+
+```typescript
+// Input:  "({{harf}}): "
+// Step 1: "\\({{harf}}\\): "       (brackets escaped)
+// Step 2: "\\([أ-ي]\\): "          (token expanded - its [] preserved)
+// Step 3: "\\([...diacritic classes...]\\): " (fuzzy if enabled)
+```
+
+### When NOT to Use
+
+<Note>
+For `regex` pattern type, brackets are NOT auto-escaped. Users have full control and must escape manually.
+</Note>
+
+```typescript
+// Template pattern (auto-escaped)
+{ template: '({{harf}}):' }  // Works - brackets auto-escaped
+
+// Regex pattern (manual control)
+{ regex: '\\([أ-ي]\\):' }    // Must escape yourself
+```
+
+---
+
+## escapeWordsOutsideTokens
+
+### Function Signature
+
+```typescript
+export const escapeWordsOutsideTokens = (pattern: string): string;
+```
+
+Escapes regex metacharacters in words OUTSIDE of `{{token}}` delimiters. Used internally for processing the `words` field in breakpoint rules. This preserves token syntax while making literal text safe for regex.
+
+### Parameters
+
+<ParamField path="pattern" type="string" required>
+  Pattern string potentially containing `{{tokens}}` and literal words
+</ParamField>
+
+### Return Value
+
+<ResponseField name="escaped" type="string">
+  Pattern with metacharacters escaped outside token delimiters
+</ResponseField>
+
+### Example
+
+```typescript
+import { escapeWordsOutsideTokens } from 'flappa-doormal';
+
+// Escapes metacharacters in words, preserves tokens
+const escaped = escapeWordsOutsideTokens('ثم. {{naql}}');
+// "ثم\\. {{naql}}"
+
+// Tokens remain untouched
+const escaped2 = escapeWordsOutsideTokens('{{raqms}} - {{dash}}');
+// "{{raqms}} - {{dash}}"
+```
+
+### Escaped Characters
+
+Escapes these metacharacters when outside `{{...}}`: `\ ^ $ * + ? . | { }`
+
+Note: `( ) [ ]` are NOT escaped by this function - they're handled by `escapeTemplateBrackets()` in the pattern processing pipeline.
+
+### Use Cases
+
+- Internal processing for `words` field in breakpoint rules
+- Custom pattern builders that mix tokens and literal text
+- Advanced users creating pattern DSLs
+
+```typescript
+import { escapeWordsOutsideTokens } from 'flappa-doormal';
+
+// Building a word-based breakpoint pattern
+const words = ['ثم.', 'وكذلك', '{{naql}}'];
+const pattern = words.map(w => escapeWordsOutsideTokens(w)).join('|');
+// "ثم\\.|وكذلك|{{naql}}"
+```
+
+---
+
+## Related Pages
+
+<CardGroup cols={2}>
+  <Card title="Token Utilities" icon="hashtag" href="/api/token-utilities">
+    Token expansion and mapping functions
+  </Card>
+  <Card title="Fuzzy Matching" icon="wand-magic-sparkles" href="/concepts/fuzzy-matching">
+    Learn how fuzzy matching works
+  </Card>
+  <Card title="Template Syntax" icon="brackets-curly" href="/concepts/template-syntax">
+    Understand template patterns and escaping
+  </Card>
+  <Card title="Breakpoints" icon="scissors" href="/guides/breakpoints">
+    Using words and patterns in breakpoints
+  </Card>
+</CardGroup>
