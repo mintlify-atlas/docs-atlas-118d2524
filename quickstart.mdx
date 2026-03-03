@@ -1,80 +1,99 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+title: Quick Start
+description: Get started with flappa-doormal in 5 minutes. Install, segment Arabic text, and explore next steps.
 ---
 
-## Get started in three steps
+<Steps>
+  <Step title="Install flappa-doormal">
+    Install the package using your preferred package manager:
 
-Get your documentation site running locally and make your first customization.
+    ```bash
+    npm install flappa-doormal
+    ```
 
-### Step 1: Set up your local environment
+    Or with alternative package managers:
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+    ```bash
+    bun add flappa-doormal
+    # or
+    yarn add flappa-doormal
+    ```
+  </Step>
 
-### Step 2: Deploy your changes
+  <Step title="Create your pages">
+    Define your pages with Arabic text content. Each page needs an `id` and `content`:
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+    ```typescript
+    import { segmentPages } from 'flappa-doormal';
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+    // Your pages from a hadith book
+    const pages = [
+      { id: 1, content: '٦٦٩٦ - حَدَّثَنَا أَبُو بَكْرٍ عَنِ النَّبِيِّ...' },
+      { id: 1, content: '٦٦٩٧ - أَخْبَرَنَا عُمَرُ قَالَ...' },
+      { id: 2, content: '٦٦٩٨ - حَدَّثَنِي مُحَمَّدٌ...' },
+    ];
+    ```
+  </Step>
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+  <Step title="Run segmentation">
+    Use `segmentPages()` to split your pages into logical segments:
 
-### Step 3: Go live
+    ```typescript
+    const segments = segmentPages(pages, {
+      rules: [{
+        lineStartsAfter: ['{{raqms:num}} {{dash}} '],
+        split: 'at',
+      }]
+    });
+    ```
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+    **Pattern explanation:**
+    - `{{raqms:num}}` - Captures Arabic-Indic digits and stores them in `meta.num`
+    - `{{dash}}` - Matches any dash variant (-, –, —, ـ)
+    - `lineStartsAfter` - Removes the matched pattern from the segment content
+  </Step>
 
-## Next steps
+  <Step title="Inspect the output">
+    Each segment contains the content, page attribution, and extracted metadata:
 
-Now that you have your docs running, explore these key features:
+    ```typescript
+    // Result:
+    // [
+    //   { content: 'حَدَّثَنَا أَبُو بَكْرٍ عَنِ النَّبِيِّ...', from: 1, meta: { num: '٦٦٩٦' } },
+    //   { content: 'أَخْبَرَنَا عُمَرُ قَالَ...', from: 1, meta: { num: '٦٦٩٧' } },
+    //   { content: 'حَدَّثَنِي مُحَمَّدٌ...', from: 2, meta: { num: '٦٦٩٨' } }
+    // ]
+    ```
 
-<CardGroup cols={2}>
+    **Segment structure:**
+    - `content` - The hadith text (with number prefix removed)
+    - `from` - Starting page ID
+    - `to` - Ending page ID (if segment spans multiple pages)
+    - `meta` - Extracted metadata (hadith number, type, etc.)
+  </Step>
 
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
+  <Step title="Next steps">
+    Now that you have basic segmentation working, explore more features:
 
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
-</CardGroup>
-
-<Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
-</Note>
+    <CardGroup cols={2}>
+      <Card title="Template Syntax" icon="brackets-curly" href="/concepts/template-syntax">
+        Learn about all available tokens like `{{naql}}`, `{{kitab}}`, `{{bab}}`
+      </Card>
+      <Card title="Split Rules" icon="split" href="/concepts/split-rules">
+        Understand `lineStartsWith`, `lineStartsAfter`, `lineEndsWith`
+      </Card>
+      <Card title="Tokens" icon="hashtag" href="/concepts/tokens">
+        Explore all built-in token patterns
+      </Card>
+      <Card title="Fuzzy Matching" icon="wand-magic-sparkles" href="/concepts/fuzzy-matching">
+        Handle diacritic variations automatically
+      </Card>
+      <Card title="Metadata Extraction" icon="database" href="/guides/metadata-extraction">
+        Extract multiple metadata fields
+      </Card>
+      <Card title="Segmenting Hadith" icon="book" href="/guides/segmenting-hadith">
+        See real-world hadith segmentation examples
+      </Card>
+    </CardGroup>
+  </Step>
+</Steps>

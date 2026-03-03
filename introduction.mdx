@@ -1,0 +1,114 @@
+---
+title: Introduction
+description: Declarative Arabic text segmentation library - Split pages of content into logical segments using human-readable patterns
+---
+
+<img src="/icon.png" alt="flappa-doormal" width="128" height="128" />
+
+**flappa-doormal** is a declarative text segmentation library designed for Arabic hadith and Islamic text collections. Split continuous text into segments (individual hadiths, chapters, verses) using readable template patterns instead of complex Unicode regex.
+
+## Why flappa-doormal?
+
+### The Problem
+
+Working with Arabic hadith and Islamic text collections requires splitting continuous text into segments. This traditionally means:
+
+- Writing complex Unicode regex patterns: `^[\u0660-\u0669]+\s*[-–—ـ]\s*`
+- Handling diacritic variations: `حَدَّثَنَا` vs `حدثنا`
+- Managing multi-page spans and page boundary tracking
+- Manually extracting hadith numbers, volume/page references
+
+### What Exists
+
+- **General regex libraries**: Don't understand Arabic text nuances
+- **NLP tokenizers**: Overkill for pattern-based segmentation
+- **Manual regex**: Error-prone, hard to maintain, no metadata extraction
+
+### The Solution
+
+**flappa-doormal** provides:
+
+<CardGroup cols={2}>
+  <Card title="Readable templates" icon="code">
+    `{{raqms}} {{dash}}` instead of cryptic regex
+  </Card>
+  <Card title="Named captures" icon="tag">
+    `{{raqms:hadithNum}}` auto-extracts to `meta.hadithNum`
+  </Card>
+  <Card title="Fuzzy matching" icon="magnifying-glass">
+    Auto-enabled for `{{bab}}`, `{{kitab}}`, `{{basmalah}}`, `{{fasl}}`, `{{naql}}`
+  </Card>
+  <Card title="Content limits" icon="ruler">
+    `maxPages` and `maxContentLength` control segment size
+  </Card>
+  <Card title="Page tracking" icon="book-open">
+    Know which page each segment came from
+  </Card>
+  <Card title="Declarative rules" icon="list">
+    Describe *what* to match, not *how*
+  </Card>
+</CardGroup>
+
+## Key Features
+
+<CardGroup cols={2}>
+  <Card title="Template Syntax" icon="brackets-curly" href="/concepts/template-syntax">
+    Use readable `{{token}}` placeholders instead of complex regex patterns
+  </Card>
+  <Card title="Arabic-Aware" icon="language" href="/concepts/fuzzy-matching">
+    Built-in support for diacritic variations and Arabic text normalization
+  </Card>
+  <Card title="Metadata Extraction" icon="database" href="/guides/metadata-extraction">
+    Automatic extraction of hadith numbers, volumes, and custom fields
+  </Card>
+  <Card title="Pattern Discovery" icon="sparkles" href="/guides/pattern-discovery">
+    Analyze text to auto-suggest optimal templates and rules
+  </Card>
+  <Card title="Segment Validation" icon="shield-check" href="/guides/validation">
+    Sanity-check segmentation output against input pages
+  </Card>
+  <Card title="Error Recovery" icon="rotate" href="/advanced/recovery">
+    Recover from mistaken rule configurations deterministically
+  </Card>
+</CardGroup>
+
+## Quick Example
+
+```typescript
+import { segmentPages } from 'flappa-doormal';
+
+const pages = [
+  { id: 1, content: '٦٦٩٦ - حَدَّثَنَا أَبُو بَكْرٍ عَنِ النَّبِيِّ...' },
+  { id: 1, content: '٦٦٩٧ - أَخْبَرَنَا عُمَرُ قَالَ...' },
+];
+
+const segments = segmentPages(pages, {
+  rules: [{
+    lineStartsAfter: ['{{raqms:num}} {{dash}} '],
+    split: 'at',
+  }]
+});
+
+// Result:
+// [
+//   { content: 'حَدَّثَنَا أَبُو بَكْرٍ عَنِ النَّبِيِّ...', from: 1, meta: { num: '٦٦٩٦' } },
+//   { content: 'أَخْبَرَنَا عُمَرُ قَالَ...', from: 1, meta: { num: '٦٦٩٧' } }
+// ]
+```
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Installation" icon="download" href="/installation">
+    Install flappa-doormal in your project
+  </Card>
+  <Card title="Quick Start" icon="rocket" href="/quickstart">
+    Get up and running in 5 minutes
+  </Card>
+  <Card title="Template Syntax" icon="book" href="/concepts/template-syntax">
+    Learn the template token system
+  </Card>
+  <Card title="Segmenting Hadith" icon="scroll" href="/guides/segmenting-hadith">
+    Complete guide for hadith collections
+  </Card>
+</CardGroup>

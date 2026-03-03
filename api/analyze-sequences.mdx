@@ -1,0 +1,185 @@
+---
+title: analyzeRepeatingSequences
+description: Analyze pages for commonly repeating word sequences (N-grams)
+---
+
+## Function Signature
+
+```typescript
+export const analyzeRepeatingSequences = (
+    pages: Page[],
+    options?: RepeatingSequenceOptions,
+): RepeatingSequencePattern[];
+```
+
+Analyzes pages for commonly repeating word sequences (N-grams). Scans for commonly repeating word/token sequences across pages in continuous text without line breaks. Use for prose-like content. For line-based analysis, use `analyzeCommonLineStarts()` instead.
+
+## Parameters
+
+<ParamField path="pages" type="Page[]" required>
+  Array of page objects with `id` and `content` properties
+</ParamField>
+
+<ParamField path="options" type="RepeatingSequenceOptions">
+  Configuration options for the analysis
+  
+  <ParamField path="minElements" type="number" default="1">
+    Minimum N-gram size (minimum 1)
+  </ParamField>
+  
+  <ParamField path="maxElements" type="number" default="3">
+    Maximum N-gram size (must be >= minElements)
+  </ParamField>
+  
+  <ParamField path="minCount" type="number" default="3">
+    Minimum occurrences required for a pattern to be included (minimum 1)
+  </ParamField>
+  
+  <ParamField path="topK" type="number" default="20">
+    Maximum number of patterns to return (minimum 1)
+  </ParamField>
+  
+  <ParamField path="normalizeArabicDiacritics" type="boolean" default="true">
+    Strip diacritics before matching for fuzzy matching behavior
+  </ParamField>
+  
+  <ParamField path="requireToken" type="boolean" default="true">
+    Only return patterns containing at least one `{{token}}` placeholder
+  </ParamField>
+  
+  <ParamField path="whitespace" type="'regex' | 'space'" default="'regex'">
+    Use `\\s*` placeholders (regex) or literal spaces in returned patterns
+  </ParamField>
+  
+  <ParamField path="maxExamples" type="number" default="3">
+    Maximum example occurrences to include per pattern
+  </ParamField>
+  
+  <ParamField path="contextChars" type="number" default="50">
+    Number of surrounding characters to include in example context
+  </ParamField>
+  
+  <ParamField path="maxUniquePatterns" type="number" default="1000">
+    Maximum unique patterns to track (memory limit)
+  </ParamField>
+</ParamField>
+
+## Return Value
+
+<ResponseField name="RepeatingSequencePattern[]" type="array">
+  Array of detected repeating sequences sorted by count (descending), then token count, then literal length
+  
+  <ResponseField name="pattern" type="string">
+    Template string with `{{token}}` placeholders (e.g., `"{{naql}}"` or `"{{raqms}} {{dash}}"`)
+  </ResponseField>
+  
+  <ResponseField name="count" type="number">
+    Number of occurrences of this sequence across all pages
+  </ResponseField>
+  
+  <ResponseField name="examples" type="RepeatingSequenceExample[]">
+    Array of example occurrences with context
+    
+    <ResponseField name="text" type="string">
+      The matched text from the original content
+    </ResponseField>
+    
+    <ResponseField name="context" type="string">
+      Surrounding text for context (with `...` ellipsis if truncated)
+    </ResponseField>
+    
+    <ResponseField name="pageId" type="number">
+      Page ID where this example was found
+    </ResponseField>
+    
+    <ResponseField name="startIndices" type="number[]">
+      Start positions of each token/literal in the original content
+    </ResponseField>
+  </ResponseField>
+</ResponseField>
+
+## Examples
+
+### Basic Usage
+
+```typescript
+import { analyzeRepeatingSequences } from 'flappa-doormal';
+
+const pages = [
+  { id: 1, content: 'حدثنا محمد قال حدثنا أحمد' },
+  { id: 2, content: 'حدثنا علي قال حدثنا سعيد' },
+];
+
+const patterns = analyzeRepeatingSequences(pages, { minCount: 3, topK: 20 });
+// [
+//   { pattern: '{{naql}}', count: 4, examples: [...] }
+// ]
+```
+
+### Custom N-gram Range
+
+```typescript
+// Find 2-4 word sequences
+const bigrams = analyzeRepeatingSequences(pages, {
+  minElements: 2,
+  maxElements: 4,
+  minCount: 2,
+});
+```
+
+### Include Non-Token Patterns
+
+```typescript
+// Find all repeating sequences, not just those with tokens
+const allPatterns = analyzeRepeatingSequences(pages, {
+  requireToken: false,
+  minCount: 5,
+});
+```
+
+### Disable Diacritic Normalization
+
+```typescript
+// Match exact text including diacritics
+const exact = analyzeRepeatingSequences(pages, {
+  normalizeArabicDiacritics: false,
+});
+```
+
+## Technical Details
+
+### Token Stream
+
+The function uses `tokenizeContent()` internally to scan text and produce a stream of tokens and literals:
+
+```typescript
+type TokenStreamItem = {
+  type: 'token' | 'literal';
+  text: string;      // e.g., "{{naql}}" or "hello"
+  raw: string;       // Original raw text (e.g., "حَدَّثَنَا")
+  start: number;     // Start position in content
+  end: number;       // End position in content
+};
+```
+
+### Diacritic Normalization
+
+When `normalizeArabicDiacritics: true`, the function:
+1. Normalizes text by stripping Arabic diacritics for matching
+2. Tracks raw positions to preserve original text in examples
+3. Returns original text (with diacritics) in example `text` and `context` fields
+
+### Pattern Building
+
+N-grams are built by sliding a window of size `minElements` to `maxElements` over the token stream:
+- Whitespace between items is joined with `\s*` (regex mode) or ` ` (space mode)
+- If `requireToken: true`, sequences without any `{{token}}` are filtered out
+- Patterns are deduplicated by string equality
+
+## Notes
+
+- Use this function for **continuous text** (prose, paragraphs)
+- For **line-based text** (structured documents), use `analyzeCommonLineStarts()` instead
+- The `contextChars` setting helps you see where patterns appear in the original text
+- Set `maxUniquePatterns` to avoid memory issues on very large datasets
+- Results are sorted by frequency first, then by token count and literal length

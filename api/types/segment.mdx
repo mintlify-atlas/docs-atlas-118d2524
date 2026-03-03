@@ -1,0 +1,208 @@
+---
+title: "Page & Segment"
+description: "Input pages and output segments"
+---
+
+## Page
+
+Input page structure for segmentation.
+
+Each page represents a logical unit of content (e.g., a book page, a document section) that can be tracked across segment boundaries.
+
+```typescript
+export type Page = {
+  id: number;
+  content: string;
+};
+```
+
+### Example
+
+```typescript
+const pages: Page[] = [
+  { id: 1, content: '## Chapter 1\nFirst paragraph...' },
+  { id: 2, content: 'Continued text...\n## Chapter 2' },
+];
+```
+
+## Fields
+
+<ResponseField name="id" type="number" required>
+  Unique page/entry ID used for:
+  - `min`/`max` constraint filtering
+  - `from`/`to` tracking in output segments
+</ResponseField>
+
+<ResponseField name="content" type="string" required>
+  Raw page content (may contain HTML).
+
+  Line endings are normalized internally (`\r\n` and `\r` → `\n`). Use a utility to convert html to markdown or `stripHtmlTags()` to preprocess HTML.
+</ResponseField>
+
+## Segment
+
+Output segment produced by `segmentPages()`.
+
+Each segment contains extracted content, page references, and optional metadata from the matched rule and captured groups.
+
+```typescript
+export type Segment = {
+  content: string;
+  from: number;
+  to?: number;
+  meta?: Record<string, unknown>;
+};
+```
+
+### Examples
+
+```typescript
+// Simple segment on a single page
+{ content: '## Chapter 1\nIntroduction...', from: 1, meta: { type: 'chapter' } }
+
+// Segment spanning pages 5-7 with captured hadith number
+{ content: 'Hadith text...', from: 5, to: 7, meta: { type: 'hadith', hadithNum: '٤٢' } }
+```
+
+## Fields
+
+<ResponseField name="content" type="string" required>
+  Segment content with:
+  - Leading/trailing whitespace trimmed
+  - Page breaks converted to spaces (for multi-page segments)
+  - Markers stripped (for `lineStartsAfter` patterns)
+</ResponseField>
+
+<ResponseField name="from" type="number" required>
+  Starting page ID (from `Page.id`).
+</ResponseField>
+
+<ResponseField name="to" type="number">
+  Ending page ID if segment spans multiple pages.
+
+  Only present when the segment content extends across page boundaries. When `undefined`, the segment is contained within a single page.
+</ResponseField>
+
+<ResponseField name="meta" type="Record<string, unknown>">
+  Combined metadata from:
+  1. Rule's `meta` property (static metadata)
+  2. Named captures from patterns (e.g., `{{raqms:num}}` → `{ num: '٤٢' }`)
+
+  Named captures override static metadata with the same key.
+</ResponseField>
+
+## PageRange
+
+A single page ID or a range of page IDs.
+
+```typescript
+export type PageRange = number | [number, number];
+```
+
+### Examples
+
+```typescript
+5           // Single page 5
+[10, 20]    // Pages 10 through 20 (inclusive)
+```
+
+## PageRangeConstraint
+
+Base page range constraint with min/max page IDs.
+
+Used by rules, breakpoints, and preprocess transforms to limit which pages a configuration applies to.
+
+```typescript
+export type PageRangeConstraint = {
+  min?: number;
+  max?: number;
+};
+```
+
+### Examples
+
+```typescript
+// Only apply from page 10 onwards
+{ min: 10 }
+
+// Only apply to pages 50-100
+{ min: 50, max: 100 }
+```
+
+<ResponseField name="min" type="number">
+  Minimum page ID for this to apply. Items on pages with `id < min` are skipped.
+</ResponseField>
+
+<ResponseField name="max" type="number">
+  Maximum page ID for this to apply. Items on pages with `id > max` are skipped.
+</ResponseField>
+
+## PageRangeConstraintWithExclude
+
+Extended page range constraint with exclude list.
+
+Used by rules and breakpoints (not preprocess transforms) to provide fine-grained control over which pages to skip.
+
+```typescript
+export type PageRangeConstraintWithExclude = PageRangeConstraint & {
+  exclude?: PageRange[];
+};
+```
+
+### Example
+
+```typescript
+// Apply to pages 1-100, but skip front matter and specific pages
+{ min: 1, max: 100, exclude: [[1, 5], 50] }
+```
+
+<ResponseField name="exclude" type="PageRange[]">
+  Specific pages or page ranges to exclude.
+
+  ```typescript
+  // Exclude specific pages
+  exclude: [1, 2, 5]
+
+  // Exclude page ranges
+  exclude: [[1, 10], [50, 100]]
+
+  // Mix single pages and ranges
+  exclude: [1, [5, 10], 50]
+  ```
+</ResponseField>
+
+## Usage Example
+
+```typescript
+import { segmentPages, Page, Segment } from 'flappa-doormal';
+
+// Define input pages
+const pages: Page[] = [
+  { id: 1, content: 'بسم الله الرحمن الرحيم\n\nكتاب الإيمان\n\n...' },
+  { id: 2, content: '...حدثنا محمد بن سلام...' },
+  { id: 3, content: '...وقال الله تعالى...' },
+];
+
+// Segment with rules
+const segments: Segment[] = segmentPages(pages, {
+  rules: [
+    { lineStartsWith: ['{{basmalah}}'], meta: { type: 'basmalah' } },
+    { lineStartsWith: ['{{kitab}}'], meta: { type: 'book' } },
+    { 
+      lineStartsAfter: ['{{raqms:num}} {{dash}} '], 
+      fuzzy: true,
+      meta: { type: 'hadith' } 
+    },
+  ],
+  maxPages: 2,
+  breakpoints: ['{{tarqim}}\\s*', '\\n', ''],
+  prefer: 'longer'
+});
+
+// Access results
+segments.forEach(segment => {
+  console.log(`Pages ${segment.from}${segment.to ? `-${segment.to}` : ''}:`);
+  console.log(`Type: ${segment.meta?.type}`);
+  console.log(`Content: ${segment.content.substring(0, 50)}...\n`);
+});
+```

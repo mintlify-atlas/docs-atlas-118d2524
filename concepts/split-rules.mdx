@@ -1,0 +1,347 @@
+---
+title: Split Rules
+description: Understand the different SplitRule pattern types and how to use them
+---
+
+## Overview
+
+SplitRules define **where** and **how** to split content. Each rule specifies a pattern type, split behavior, and optional constraints.
+
+## SplitRule Structure
+
+```typescript
+export type SplitRule = PatternType & SplitBehavior & RuleConstraints;
+```
+
+Every rule must specify:
+- **Pattern** (exactly one): `regex`, `template`, `lineStartsWith`, `lineStartsAfter`, or `lineEndsWith`
+- **Split behavior** (optional): `split`, `occurrence`, `fuzzy`
+- **Constraints** (optional): `min`, `max`, `exclude`, `meta`
+
+## Pattern Types
+
+### `lineStartsWith`
+
+Matches lines starting with any of the given patterns. The matched marker is **included** in the segment content.
+
+```typescript
+type LineStartsWithPattern = {
+  /** Array of patterns that mark line beginnings (marker included in content) */
+  lineStartsWith: string[];
+};
+
+// Example: Split at chapter headings (marker included in content)
+{ lineStartsWith: ['## ', '### '], split: 'at' }
+
+// Example: Split at Arabic book/chapter markers with fuzzy matching
+{ lineStartsWith: ['{{kitab}}', '{{bab}}'], split: 'at', fuzzy: true }
+```
+
+<Note>
+Brackets `()[]` are auto-escaped outside tokens. Write `({{harf}})` instead of `\\({{harf}}\\)`.
+</Note>
+
+### `lineStartsAfter`
+
+Matches lines starting with patterns, but **excludes** the marker from the segment content.
+
+```typescript
+type LineStartsAfterPattern = {
+  /** Array of patterns that mark line beginnings (marker excluded from content) */
+  lineStartsAfter: string[];
+};
+
+// Example: Split at numbered hadiths, capturing content without the number prefix
+{ lineStartsAfter: ['{{raqms}} {{dash}} '], split: 'at' }
+
+// Example: Extract hadith number to metadata while stripping the prefix
+{ lineStartsAfter: ['{{raqms:num}} {{dash}} '], split: 'at' }
+```
+
+<Warning>
+The segment content extends to the next split point, not just the end of the matching line.
+</Warning>
+
+### `lineEndsWith`
+
+Matches lines ending with any of the given patterns.
+
+```typescript
+type LineEndsWithPattern = {
+  /** Array of patterns that mark line endings */
+  lineEndsWith: string[];
+};
+
+// Example: Split at lines ending with Arabic sentence-ending punctuation
+{ lineEndsWith: ['۔', '؟', '!'], split: 'after' }
+```
+
+### `template`
+
+Pattern with `{{token}}` expansion. Supports all tokens and named capture syntax.
+
+```typescript
+type TemplatePattern = {
+  /** Template string with `{{token}}` or `{{token:name}}` placeholders */
+  template: string;
+};
+
+// Example: Using tokens for Arabic-Indic digits
+{ template: '^{{raqms}} {{dash}}', split: 'at' }
+
+// Example: Named capture to extract hadith number into metadata
+{ template: '^{{raqms:hadithNum}} {{dash}}', split: 'at' }
+```
+
+### `regex`
+
+Literal regex pattern - no token expansion or auto-escaping is applied.
+
+```typescript
+type RegexPattern = {
+  /** Raw regex pattern string (no token expansion, no auto-escaping) */
+  regex: string;
+};
+
+// Example: Match Arabic-Indic numbers followed by a dash
+{ regex: '^[٠-٩]+ - ', split: 'at' }
+
+// Example: Character class - matches أ or ب
+{ regex: '^[أب] ', split: 'at' }
+
+// Example: Capture group - content after the marker becomes segment content
+{ regex: '^[٠-٩]+ - (.*)', split: 'at' }
+```
+
+<Note>
+Unlike `template`, this pattern type does NOT auto-escape `()[]`. You have full regex control.
+</Note>
+
+### Named Captures in Raw Regex
+
+Raw `regex` patterns support named capture groups for metadata extraction:
+
+```typescript
+// Named groups like (?<num>...) are automatically detected and extracted
+{ regex: '^(?<num>[٠-٩]+)\\s+[أ-ي\\s]+:\\s*(.+)' }
+// meta.num = matched number
+// content = the (.+) anonymous capture group
+```
+
+## Split Behavior
+
+### Split Position
+
+```typescript
+type SplitBehavior = {
+  /**
+   * Where to split relative to the match.
+   * - 'at': New segment starts at the match position
+   * - 'after': New segment starts after the match ends
+   * @default 'at'
+   */
+  split?: 'at' | 'after';
+};
+```
+
+```typescript
+// Content: "النص الأول ولهذا النص الثاني"
+
+// split: 'at' (match starts next segment)
+{ lineStartsWith: ['ولهذا'], split: 'at' }
+// Segment 1: "النص الأول"
+// Segment 2: "ولهذا النص الثاني"
+
+// split: 'after' (match ends previous segment)
+{ lineStartsWith: ['ولهذا'], split: 'after' }
+// Segment 1: "النص الأول ولهذا"
+// Segment 2: "النص الثاني"
+```
+
+### Occurrence Filtering
+
+```typescript
+type SplitBehavior = {
+  /**
+   * Which occurrence(s) to split on.
+   * @default 'all'
+   */
+  occurrence?: 'first' | 'last' | 'all';
+};
+
+// Example: Only split at LAST period on page
+{
+  lineEndsWith: ['\\.'],
+  split: 'after',
+  occurrence: 'last'
+}
+```
+
+### Fuzzy Matching
+
+```typescript
+type SplitBehavior = {
+  /**
+   * Enable diacritic-insensitive matching for Arabic text.
+   * @default false
+   */
+  fuzzy?: boolean;
+};
+```
+
+When `true`, patterns match text regardless of:
+- Diacritics (harakat/tashkeel): فَتْحَة، ضَمَّة، كَسْرَة
+- Character equivalences: ا/آ/أ/إ, ة/ه, ى/ي
+
+```typescript
+// Matches both 'كِتَابُ الصلاة' (with diacritics)
+// and 'كتاب الصيام' (without diacritics)
+{
+  fuzzy: true,
+  lineStartsWith: ['{{kitab:book}} '],
+  split: 'at'
+}
+```
+
+<Warning>
+`fuzzy` only applies to `lineStartsWith`, `lineEndsWith`, and `lineStartsAfter` patterns. For `template` or `regex`, apply fuzzy manually using `makeDiacriticInsensitive()`.
+</Warning>
+
+### Auto-Fuzzy Tokens
+
+Some tokens auto-enable fuzzy matching unless `fuzzy: false` is set:
+- `{{bab}}` - Chapter marker
+- `{{basmalah}}` - بسم الله
+- `{{fasl}}` - Section marker
+- `{{kitab}}` - Book marker
+- `{{naql}}` - Narrator phrases
+
+## Rule Constraints
+
+### Page Range Constraints
+
+```typescript
+type RuleConstraints = PageRangeConstraintWithExclude & {
+  /** Minimum page ID for this rule */
+  min?: number;
+  /** Maximum page ID for this rule */
+  max?: number;
+  /** Page ranges to exclude */
+  exclude?: PageRange[];
+};
+
+// Example: Only match on pages 10-100
+{
+  lineStartsWith: ['## '],
+  split: 'at',
+  min: 10,
+  max: 100
+}
+
+// Example: Skip specific pages
+{
+  lineStartsWith: ['{{bab}}'],
+  split: 'at',
+  exclude: [50, [100, 110]] // Skip page 50 and range 100-110
+}
+```
+
+### Metadata Attachment
+
+```typescript
+type RuleConstraints = {
+  /**
+   * Arbitrary metadata attached to segments matching this rule.
+   * Named captures take precedence over static metadata.
+   */
+  meta?: Record<string, unknown>;
+};
+
+// Example: Tag segments as chapters
+{
+  lineStartsWith: ['{{bab}}'],
+  split: 'at',
+  meta: { type: 'chapter' }
+}
+```
+
+### Page-Start Guard
+
+```typescript
+type RuleConstraints = {
+  /**
+   * Only allow this rule to match at the START of a page if the
+   * previous page's last non-whitespace character matches this pattern.
+   */
+  pageStartGuard?: string;
+};
+
+// Example: Avoid false positives from page wrap
+{
+  fuzzy: true,
+  lineStartsWith: ['{{naql}}'],
+  split: 'at',
+  pageStartGuard: '{{tarqim}}' // Only match if prev page ends with punctuation
+}
+```
+
+<Note>
+This guard applies **only at page starts**. Mid-page line starts are unaffected.
+</Note>
+
+## Pattern Type Keys
+
+For building UIs, the library exports `PATTERN_TYPE_KEYS`:
+
+```typescript
+import { PATTERN_TYPE_KEYS, type PatternTypeKey } from 'flappa-doormal';
+
+// PATTERN_TYPE_KEYS = ['lineStartsWith', 'lineStartsAfter', 'lineEndsWith', 'template', 'regex']
+
+// Build a dropdown/select
+PATTERN_TYPE_KEYS.map(key => <option value={key}>{key}</option>)
+
+// Type-safe validation
+const isPatternKey = (k: string): k is PatternTypeKey =>
+  (PATTERN_TYPE_KEYS as readonly string[]).includes(k);
+```
+
+## Complete Examples
+
+### Basic Hadith Segmentation
+
+```typescript
+const rule: SplitRule = {
+  lineStartsWith: ['## ', '### '],
+  meta: { type: 'section' }
+};
+```
+
+### Advanced Hadith with Metadata Extraction
+
+```typescript
+const rule: SplitRule = {
+  lineStartsAfter: ['{{raqms:hadithNum}} {{dash}} '],
+  fuzzy: true,
+  min: 5,
+  max: 500,
+  meta: { type: 'hadith' }
+};
+```
+
+### Multiple Rules with Priority
+
+```typescript
+const rules: SplitRule[] = [
+  // First: Chapter headers (highest priority)
+  { fuzzy: true, lineStartsAfter: ['{{kitab:book}} '], split: 'at', meta: { type: 'chapter' } },
+  // Second: Sub-chapters
+  { fuzzy: true, lineStartsAfter: ['{{bab:section}} '], split: 'at', meta: { type: 'section' } },
+  // Third: Individual hadiths
+  { lineStartsAfter: ['{{raqms:num}} {{dash}} '], split: 'at', meta: { type: 'hadith' } }
+];
+```
+
+<Note>
+Rule order matters for specificity. Put specific patterns BEFORE generic ones.
+</Note>

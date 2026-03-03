@@ -1,0 +1,320 @@
+---
+title: segmentPages
+description: Split pages of content into logical segments using pattern-matching rules
+---
+
+## Function Signature
+
+```typescript
+function segmentPages(
+  pages: Page[],
+  options: SegmentationOptions
+): Segment[]
+```
+
+## Description
+
+The main entry point for the segmentation engine. Takes an array of pages and applies the provided rules to identify split points, producing an array of segments with content, page references, and metadata.
+
+This function:
+
+- **Matches patterns** across page boundaries while preserving page reference information
+- **Extracts metadata** via named capture groups (e.g., `{{raqms:num}}`)
+- **Applies preprocessing** transforms before pattern matching
+- **Enforces constraints** via `maxPages` and `maxContentLength`
+- **Handles breakpoints** for splitting oversized segments
+- **Tracks provenance** when `debug` is enabled
+
+## Parameters
+
+<ParamField path="pages" type="Page[]" required>
+  Array of input pages with `id` and `content` properties
+  
+  <ParamField path="id" type="number">
+    Unique page identifier used for `from`/`to` tracking and `min`/`max` constraints
+  </ParamField>
+  
+  <ParamField path="content" type="string">
+    Raw page content (may contain HTML). Line endings are normalized internally
+  </ParamField>
+</ParamField>
+
+<ParamField path="options" type="SegmentationOptions" required>
+  Segmentation configuration controlling how pages are split
+  
+  <ParamField path="rules" type="SplitRule[]">
+    Array of pattern-matching rules applied in order to find split points. See [SplitRule](/api/types/split-rule) for details.
+  </ParamField>
+  
+  <ParamField path="preprocess" type="PreprocessTransform[]">
+    Text normalization transforms applied per-page BEFORE segmentation. Available transforms:
+    
+    - `'removeZeroWidth'` - Strip invisible Unicode control characters
+    - `'condenseEllipsis'` - Convert `...` to `…` (prevents `{{tarqim}}` false matches)
+    - `'fixTrailingWaw'` - Join `و` to next word (fixes OCR artifacts)
+    
+    Each transform can be a string shorthand or object with `min`/`max` page constraints. See [Preprocess Transforms](/api/preprocess-transforms) for details.
+  </ParamField>
+  
+  <ParamField path="maxPages" type="number">
+    Maximum pages per segment before breakpoints are applied. When a segment spans more pages than this limit, the `breakpoints` patterns are tried (in order) to find a suitable break point within the allowed window.
+    
+    Structural markers (from rules) always take precedence - segments are only broken within their rule-defined boundaries, never across them.
+  </ParamField>
+  
+  <ParamField path="maxContentLength" type="number">
+    Maximum length (in characters) per segment. When a segment exceeds this length, breakpoints are applied to split it. Must be at least 50 characters. Can be used in conjunction with `maxPages` - the strictest constraint (intersection) determines the split window.
+  </ParamField>
+  
+  <ParamField path="breakpoints" type="Breakpoint[]">
+    Patterns tried in order to break oversized segments. Each pattern is tried until one matches within the allowed page window. Supports token expansion (e.g., `{{tarqim}}`). An empty string `''` matches the page boundary (always succeeds as ultimate fallback).
+    
+    Can be simple strings (apply everywhere) or objects with `min`/`max` constraints. See [Breakpoint](/api/types/breakpoint) for details.
+  </ParamField>
+  
+  <ParamField path="prefer" type="'longer' | 'shorter'" default="'longer'">
+    When multiple matches exist for a breakpoint pattern:
+    
+    - `'longer'` - Select last match in window (prefers longer segments)
+    - `'shorter'` - Select first match in window (prefers shorter segments)
+  </ParamField>
+  
+  <ParamField path="pageJoiner" type="'space' | 'newline'" default="'space'">
+    How to join content across page boundaries in OUTPUT segments:
+    
+    - `'space'` - Join pages with a single space (default)
+    - `'newline'` - Preserve page boundary as a newline
+    
+    Internally, pages are still concatenated with `\n` for matching (multiline regex), but when a segment spans multiple pages, the inserted page-boundary separator is normalized for output.
+  </ParamField>
+  
+  <ParamField path="debug" type="boolean | object">
+    Attach debugging provenance to `segment.meta` indicating which rule and/or breakpoint created the segment boundary. This is opt-in because it increases output size.
+    
+    When enabled (default metaKey: `_flappa`), segments may include:
+    - `meta._flappa.rule` - Information about which rule matched
+    - `meta._flappa.breakpoint` - Information about which breakpoint pattern was used
+    - `meta._flappa.contentLengthSplit` - Information about safety fallback splits
+    
+    Can be boolean or object with:
+    - `metaKey` (string) - Where to store provenance in meta (default: `'_flappa'`)
+    - `include` (array) - Which kinds of provenance to include (default: `['rule', 'breakpoint']`)
+  </ParamField>
+  
+  <ParamField path="logger" type="Logger">
+    Optional logger for debugging segmentation. Provide a logger to receive detailed information about the segmentation process. All methods are optional - only implement the verbosity levels you need.
+    
+    Available methods: `trace`, `debug`, `info`, `warn`, `error`
+  </ParamField>
+</ParamField>
+
+## Return Value
+
+<ResponseField name="Segment[]" type="array">
+  Array of segments with extracted content, page references, and optional metadata
+  
+  <ResponseField name="content" type="string">
+    Segment content with:
+    - Leading/trailing whitespace trimmed
+    - Page breaks converted to spaces (for multi-page segments when `pageJoiner: 'space'`)
+    - Markers stripped (for `lineStartsAfter` patterns)
+  </ResponseField>
+  
+  <ResponseField name="from" type="number">
+    Starting page ID (from `Page.id`)
+  </ResponseField>
+  
+  <ResponseField name="to" type="number">
+    Ending page ID if segment spans multiple pages. Only present when the segment content extends across page boundaries. When `undefined`, the segment is contained within a single page.
+  </ResponseField>
+  
+  <ResponseField name="meta" type="Record<string, unknown>">
+    Combined metadata from:
+    1. Rule's `meta` property (static metadata)
+    2. Named captures from patterns (e.g., `{{raqms:num}}` → `{ num: '٦٦٩٦' }`)
+    3. Debug provenance (when `debug` is enabled)
+    
+    Named captures override static metadata with the same key.
+  </ResponseField>
+</ResponseField>
+
+## Examples
+
+### Basic Hadith Segmentation
+
+```typescript
+import { segmentPages } from 'flappa-doormal';
+
+const pages = [
+  { id: 1, content: '٦٦٩٦ - حَدَّثَنَا أَبُو بَكْرٍ عَنِ النَّبِيِّ...' },
+  { id: 1, content: '٦٦٩٧ - أَخْبَرَنَا عُمَرُ قَالَ...' },
+  { id: 2, content: '٦٦٩٨ - حَدَّثَنِي مُحَمَّدٌ...' },
+];
+
+const segments = segmentPages(pages, {
+  rules: [{
+    lineStartsAfter: ['{{raqms:num}} {{dash}} '],
+    split: 'at',
+  }]
+});
+
+// Result:
+// [
+//   { content: 'حَدَّثَنَا أَبُو بَكْرٍ عَنِ النَّبِيِّ...', from: 1, meta: { num: '٦٦٩٦' } },
+//   { content: 'أَخْبَرَنَا عُمَرُ قَالَ...', from: 1, meta: { num: '٦٦٩٧' } },
+//   { content: 'حَدَّثَنِي مُحَمَّدٌ...', from: 2, meta: { num: '٦٦٩٨' } }
+// ]
+```
+
+### Markdown with Headers
+
+```typescript
+const segments = segmentPages(pages, {
+  rules: [
+    { lineStartsWith: ['## '], split: 'at', meta: { type: 'chapter' } },
+    { lineStartsWith: ['### '], split: 'at', meta: { type: 'section' } },
+  ]
+});
+```
+
+### Multiple Rules with Fuzzy Matching
+
+```typescript
+const segments = segmentPages(pages, {
+  rules: [
+    { fuzzy: true, lineStartsWith: ['{{kitab}}'], split: 'at', meta: { type: 'book' } },
+    { fuzzy: true, lineStartsWith: ['{{bab}}'], split: 'at', min: 10, meta: { type: 'chapter' } },
+    { regex: '^[٠-٩]+ - ', split: 'at', meta: { type: 'hadith' } }
+  ]
+});
+```
+
+### With Breakpoints and Content Limits
+
+```typescript
+const segments = segmentPages(pages, {
+  rules: [
+    { lineStartsWith: ['{{basmalah}}'] },
+    { lineStartsWith: ['{{bab}}'], meta: { type: 'chapter' } },
+  ],
+  maxPages: 2,
+  maxContentLength: 5000,
+  breakpoints: [
+    { pattern: '{{tarqim}}\\s*', split: 'after' },
+    { regex: '\\s+(?:ولهذا|وكذلك)', split: 'at' },
+    '',  // Page boundary fallback
+  ],
+  prefer: 'longer',
+});
+```
+
+### With Preprocessing Transforms
+
+```typescript
+const segments = segmentPages(pages, {
+  preprocess: [
+    'removeZeroWidth',                              // All pages
+    { type: 'condenseEllipsis', min: 100 },        // Pages 100+
+    { type: 'fixTrailingWaw', min: 50, max: 500 }, // Pages 50-500
+  ],
+  rules: [
+    { lineStartsWith: ['{{numbered}}'], split: 'at' }
+  ]
+});
+```
+
+### With Debug Metadata
+
+```typescript
+const segments = segmentPages(pages, {
+  rules: [
+    { fuzzy: true, lineStartsWith: ['{{naql}}'], split: 'at' }
+  ],
+  debug: true,
+  logger: {
+    debug: (msg, data) => console.log(`[DEBUG] ${msg}`, data),
+    info: (msg, data) => console.info(`[INFO] ${msg}`, data),
+  }
+});
+
+// segments[0].meta._flappa.rule = {
+//   index: 0,
+//   patternType: 'lineStartsWith',
+//   wordIndex: 0,
+//   word: '{{naql}}'
+// }
+```
+
+### Metadata Extraction (No Splitting)
+
+```typescript
+// Use maxPages: 0 to guarantee 1:1 page-to-segment mapping
+const excerpts = [
+  { nass: '٧٠١٦ - ١ - ١ - فَقَصَّتْهَا حَفْصَةُ', id: 1 },
+  { nass: '٧٠١٧ (أ) - بَابُ الْقَيْدِ', id: 2 },
+];
+
+const pages = excerpts.map(e => ({ content: e.nass, id: e.id }));
+
+const result = segmentPages(pages, {
+  maxPages: 0,  // No merging/splitting
+  rules: [
+    { lineStartsAfter: ['{{raqms:num}} {{dash}} {{raqms:num2}} {{dash}} {{raqms:num3}} '] },
+    { lineStartsAfter: ['{{raqms:num}} ({{harf:indicator}}) {{dash}} '] },
+  ],
+});
+
+// result[0].meta = { num: '٧٠١٦', num2: '١', num3: '١' }
+// result[1].meta = { num: '٧٠١٧', indicator: 'أ' }
+```
+
+## Important Behaviors
+
+### Pattern Types and Marker Stripping
+
+- **`lineStartsAfter`** - Matches at line start but STRIPS the marker from `segment.content`. The captured content starts AFTER the marker.
+- **`lineStartsWith`** - Matches at line start and INCLUDES the marker in `segment.content`.
+- **`lineEndsWith`** - Matches at line end and INCLUDES the marker in `segment.content`.
+- **`template`** - Full control over pattern matching with token expansion.
+- **`regex`** - Raw regex for complex cases (no auto-escaping).
+
+### Auto-Escaping
+
+Template patterns (`lineStartsWith`, `lineStartsAfter`, `lineEndsWith`, `template`) automatically escape `()[]` characters outside `{{token}}` delimiters. Raw `regex` patterns do NOT auto-escape.
+
+### Fuzzy Matching Defaults
+
+Some tokens auto-enable fuzzy matching unless `fuzzy: false` is set:
+- `{{bab}}`, `{{basmalah}}`, `{{fasl}}`, `{{kitab}}`, `{{naql}}`
+
+### Safety Hardening
+
+When `maxContentLength` is used, the segmenter prevents text corruption through fallback logic:
+
+1. **Windowed Pattern Match** - Try to find a breakpoint pattern within the character window
+2. **Safe Fallback (Linguistic)** - Search backward (100 chars) for whitespace or punctuation `[\s\n.,;!?؛،۔]`
+3. **Safe Fallback (Technical)** - Use `adjustForUnicodeBoundary()` to ensure the split doesn't corrupt surrogate pairs, combining marks, ZWJ/ZWNJ, or variation selectors
+4. **Hard Split** - Only as final resort perform character-exact split
+
+## Notes
+
+- Pages are concatenated with `\n` for matching (allows multiline regex)
+- Page-break newlines are converted to spaces in output (when `pageJoiner: 'space'`)
+- Rules are evaluated in order; first matching rule provides metadata
+- `maxPages` and `maxContentLength` enforce limits via post-processing breakpoints
+- Empty segments are automatically filtered out
+- Line endings are normalized internally (`\r\n` and `\r` → `\n`)
+- `maxContentLength` must be at least 50 characters if specified
+
+## Error Conditions
+
+- Throws if `maxContentLength < 50`
+- Invalid regex patterns in rules will throw during compilation
+- Catastrophic backtracking in user-provided regex patterns can hang the process
+
+## Related Functions
+
+- [`validateSegments`](/api/validate-segments) - Sanity-check segmentation output against input pages
+- [`optimizeRules`](/api/optimize-rules) - Merge and sort rules before segmentation
+- [`validateRules`](/api/validate-rules) - Validate rule syntax before segmentation
+- [`recoverMistakenLineStartsAfterMarkers`](/api/recovery-utilities) - Recover markers stripped by accidental `lineStartsAfter` usage

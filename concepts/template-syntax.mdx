@@ -1,0 +1,193 @@
+---
+title: Template Syntax
+description: Learn how to use the {{token}} syntax and named captures in flappa-doormal patterns
+---
+
+## Overview
+
+flappa-doormal uses a double-brace template syntax to make patterns readable and maintainable. Instead of writing complex Unicode regex patterns, you use human-readable tokens like `{{raqms}}` and `{{dash}}`.
+
+## Basic Token Syntax
+
+Tokens are wrapped in double braces: `{{tokenName}}`
+
+```typescript
+// Instead of writing:
+{ regex: '^[\u0660-\u0669]+\\s*[-–—ـ]\\s*' }
+
+// Write:
+{ template: '^{{raqms}} {{dash}} ' }
+```
+
+### Why Double Braces?
+
+- Single braces `{}` conflict with regex quantifiers `{n,m}`
+- Double braces are visually distinct and rarely appear in content
+- Consistent with template systems (Handlebars, Mustache)
+
+## Named Captures
+
+Extract metadata automatically using the `{{token:name}}` syntax:
+
+```typescript
+// Capture hadith number
+{ template: '^{{raqms:hadithNum}} {{dash}} ' }
+// Result: meta.hadithNum = '٦٦٩٦'
+
+// Capture volume and page
+{ template: '^{{raqms:vol}}/{{raqms:page}} {{dash}} ' }
+// Result: meta.vol = '٣', meta.page = '٤٥٦'
+```
+
+### Capture-Only Syntax
+
+Capture arbitrary content using `{{:name}}`:
+
+```typescript
+{ template: '^{{raqms:num}} {{dash}} {{:text}}' }
+// Result: meta.num = '٦٦٩٦', meta.text = 'حَدَّثَنَا أَبُو بَكْرٍ'
+```
+
+## How Token Expansion Works
+
+The expansion algorithm:
+
+1. Splits the template into token and text segments
+2. Looks up token patterns from `TOKEN_PATTERNS`
+3. Wraps in named capture group if `:name` suffix present
+4. Applies fuzzy transform if enabled (before wrapping in groups)
+
+```typescript
+// Input
+"{{raqms:num}} {{dash}} {{:text}}"
+
+// Output (expanded regex)
+"(?<num>[\u0660-\u0669]+) [-–—ـ] (?<text>.+)"
+```
+
+### Fuzzy Transform Order
+
+<Warning>
+**Critical**: Fuzzy transforms are applied to raw token patterns and plain text *before* they're wrapped in regex groups.
+
+```typescript
+// WRONG: makeDiacriticInsensitive("(?<name>حدثنا)")  // Breaks ( ? < > )
+// RIGHT: "(?<name>" + makeDiacriticInsensitive("حدثنا") + ")"
+```
+</Warning>
+
+## Pattern Type Support
+
+Tokens work in these pattern types:
+
+| Pattern Type | Tokens Supported | Auto-Escaping |
+|--------------|------------------|---------------|
+| `template` | ✅ Yes | ✅ Yes |
+| `lineStartsWith` | ✅ Yes | ✅ Yes |
+| `lineStartsAfter` | ✅ Yes | ✅ Yes |
+| `lineEndsWith` | ✅ Yes | ✅ Yes |
+| `regex` | ✅ Yes | ❌ No |
+
+### Auto-Escaping Brackets
+
+Template patterns automatically escape `()[]` **outside** of `{{token}}` delimiters:
+
+```typescript
+// Write this (clean and readable):
+{ lineStartsAfter: ['({{harf}}): '] }
+
+// Instead of this (verbose escaping):
+{ lineStartsAfter: ['\\({{harf}}\\): '] }
+
+// Processing order:
+// Input:  "({{harf}}): "
+// Step 1: "\({{harf}}\): "      (brackets escaped)
+// Step 2: "\([أ-ي]\): "          (token expanded - its [] preserved)
+```
+
+<Note>
+Brackets **inside** `{{tokens}}` are NOT escaped - token patterns like `{{harf}}` which expand to `[أ-ي]` work correctly.
+</Note>
+
+## Using Token Constants (TypeScript)
+
+For better IDE support, use the `Token` constants:
+
+```typescript
+import { Token, withCapture } from 'flappa-doormal';
+
+// Instead of:
+{ lineStartsWith: ['{{kitab}}', '{{bab}}'] }
+
+// Use:
+{ lineStartsWith: [Token.KITAB, Token.BAB] }
+
+// With named captures:
+const pattern = withCapture(Token.RAQMS, 'hadithNum') + ' ' + Token.DASH + ' ';
+// Result: '{{raqms:hadithNum}} {{dash}} '
+
+{ lineStartsAfter: [pattern] }
+// segment.meta.hadithNum will contain the matched number
+```
+
+## Unknown Tokens
+
+Unknown tokens are left as-is in the output, allowing partial templates:
+
+```typescript
+expandTokens('{{raqms}} {{unknown}}')
+// → '[\u0660-\u0669]+ {{unknown}}'
+```
+
+This fail-graceful behavior allows you to:
+- Test patterns incrementally
+- Mix custom placeholders with standard tokens
+- Debug template expansion issues
+
+## Examples from Real Usage
+
+### Hadith Segmentation
+
+```typescript
+const segments = segmentPages(pages, {
+  rules: [{
+    lineStartsAfter: ['{{raqms:hadithNum}} {{dash}} '],
+    split: 'at',
+    meta: { type: 'hadith' }
+  }]
+});
+
+// Input: "٦٦٩٦ - حَدَّثَنَا أَبُو بَكْرٍ..."
+// Result: {
+//   content: 'حَدَّثَنَا أَبُو بَكْرٍ...',
+//   meta: { type: 'hadith', hadithNum: '٦٦٩٦' }
+// }
+```
+
+### Chapter Detection with Fuzzy Matching
+
+```typescript
+const segments = segmentPages(pages, {
+  rules: [{
+    fuzzy: true,
+    lineStartsAfter: ['{{kitab:book}} '],
+    split: 'at',
+    meta: { type: 'chapter' }
+  }]
+});
+
+// Matches "كِتَابُ" or "كتاب" regardless of diacritics
+```
+
+### Mixed Captured and Non-Captured Tokens
+
+```typescript
+const segments = segmentPages(pages, {
+  rules: [{
+    lineStartsWith: ['{{raqms:num}} {{harf}} {{dash}} ']
+  }]
+});
+
+// Input: '٥ أ - البند الأول'
+// meta: { num: '٥' }  // harf not captured (no :name suffix)
+```

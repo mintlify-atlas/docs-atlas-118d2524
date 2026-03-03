@@ -1,0 +1,353 @@
+---
+title: Text Preprocessing
+description: Normalize text and fix OCR artifacts before segmentation using preprocessing transforms
+---
+
+## Overview
+
+Preprocessing transforms apply text normalization **before** segmentation rules run. This ensures patterns match correctly and removes common OCR artifacts.
+
+## Available Transforms
+
+<CardGroup cols={3}>
+  <Card title="removeZeroWidth" icon="eye-slash">
+    Strip invisible Unicode control characters
+  </Card>
+  <Card title="condenseEllipsis" icon="ellipsis">
+    Convert `...` to `…`
+  </Card>
+  <Card title="fixTrailingWaw" icon="link">
+    Join detached و to next word
+  </Card>
+</CardGroup>
+
+## Basic Usage
+
+```typescript
+import { segmentPages } from 'flappa-doormal';
+
+const segments = segmentPages(pages, {
+  preprocess: [
+    'removeZeroWidth',
+    'condenseEllipsis',
+    'fixTrailingWaw'
+  ],
+  rules: [...]
+});
+```
+
+<Note>
+Transforms run in array order. Each transform is applied to every page's content before `buildPageMap()` is called.
+</Note>
+
+## removeZeroWidth
+
+Removes invisible Unicode control characters that can interfere with pattern matching.
+
+### Covered Characters
+
+- **U+200B–U+200F**: Zero Width Space, Joiners, Direction Marks
+- **U+202A–U+202E**: Bidirectional Formatting
+- **U+2060–U+2064**: Word Joiner, Invisible Operators
+- **U+FEFF**: Byte Order Mark / Zero Width No-Break Space
+
+### Usage
+
+<Tabs>
+  <Tab title="Strip (default)">
+    Remove characters entirely:
+
+    ```typescript
+    preprocess: ['removeZeroWidth']
+
+    // or explicit:
+    preprocess: [{ type: 'removeZeroWidth', mode: 'strip' }]
+
+    // Before: "حدثنا\u200Bأحمد"
+    // After:  "حدثناأحمد"
+    ```
+  </Tab>
+  <Tab title="Replace with Space">
+    Preserve word boundaries:
+
+    ```typescript
+    preprocess: [{ type: 'removeZeroWidth', mode: 'space' }]
+
+    // Before: "حدثنا\u200Bأحمد"
+    // After:  "حدثنا أحمد"
+    ```
+
+    <Note>
+    Won't insert space after existing whitespace (space, newline, tab).
+    </Note>
+  </Tab>
+</Tabs>
+
+### When to Use
+
+Use `removeZeroWidth` when:
+- Patterns fail to match due to invisible characters
+- Text was copied from PDFs or web pages
+- OCR output includes formatting marks
+- Line-start patterns (`^`) fail unexpectedly
+
+<Warning>
+Invisible marks can appear at line starts after `\n` but before visible characters, breaking `^` anchored patterns. The library automatically handles this in `buildLineStartsWithRegexSource` and `buildLineStartsAfterRegexSource`.
+</Warning>
+
+## condenseEllipsis
+
+Converts multiple periods (`...`) into ellipsis character (`…`).
+
+```typescript
+preprocess: ['condenseEllipsis']
+
+// Before: "قال...ثم قال"
+// After:  "قال…ثم قال"
+```
+
+### Why It Matters
+
+The `{{tarqim}}` token matches `.` as punctuation. Without condensing:
+
+```typescript
+// ❌ Without condenseEllipsis:
+breakpoints: ['{{tarqim}}']
+// Matches EACH period in "..." (3 false splits)
+
+// ✅ With condenseEllipsis:
+breakpoints: ['{{tarqim}}']
+// Doesn't match "…" (correct behavior)
+```
+
+### When to Use
+
+- Text contains ellipsis as `...` instead of `…`
+- Using `{{tarqim}}` in breakpoints
+- Want to prevent splits inside ellipsis
+
+## fixTrailingWaw
+
+Joins detached و (waw conjunction) to the following word.
+
+```typescript
+preprocess: ['fixTrailingWaw']
+
+// Before: "الكتاب و السنة"
+// After:  "الكتاب والسنة"
+```
+
+### How It Works
+
+Transforms: ` و ` → ` و` (removes space after waw)
+
+### When to Use
+
+Use `fixTrailingWaw` when:
+- OCR output separates و from following words
+- Word-based patterns fail to match "والسنة" vs "و السنة"
+- Text digitization has spacing inconsistencies
+
+## Page Constraints
+
+Limit transforms to specific page ranges:
+
+```typescript
+preprocess: [
+  'removeZeroWidth',                              // All pages
+  { type: 'condenseEllipsis', min: 100 },        // Pages 100+
+  { type: 'fixTrailingWaw', min: 50, max: 500 }, // Pages 50-500
+]
+```
+
+### Use Cases for Constraints
+
+<AccordionGroup>
+  <Accordion title="Different OCR Quality by Section">
+    Front matter may have different artifacts than main content:
+
+    ```typescript
+    preprocess: [
+      { type: 'removeZeroWidth', max: 10 },  // Only intro pages
+      { type: 'fixTrailingWaw', min: 11 }    // Only main content
+    ]
+    ```
+  </Accordion>
+  <Accordion title="Multiple Digitization Sources">
+    If pages 1-500 came from one scan and 501+ from another:
+
+    ```typescript
+    preprocess: [
+      { type: 'condenseEllipsis', max: 500 },  // First scan
+      { type: 'removeZeroWidth', min: 501 }    // Second scan
+    ]
+    ```
+  </Accordion>
+  <Accordion title="Testing on Subset">
+    Test transforms on a small range first:
+
+    ```typescript
+    preprocess: [
+      { type: 'fixTrailingWaw', min: 100, max: 110 }  // 10-page test
+    ]
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Common Patterns
+
+### Shamela Books
+
+Typical preprocessing for Shamela (المكتبة الشاملة) texts:
+
+```typescript
+preprocess: [
+  'removeZeroWidth',    // Common in PDF extracts
+  'condenseEllipsis',   // Frequent in digital texts
+  'fixTrailingWaw'      // OCR artifact from scans
+]
+```
+
+### PDF Extracts
+
+```typescript
+preprocess: [
+  { type: 'removeZeroWidth', mode: 'space' },  // Preserve word boundaries
+  'condenseEllipsis'
+]
+```
+
+### Clean Modern Digitizations
+
+Modern digital-first texts may need minimal preprocessing:
+
+```typescript
+preprocess: ['removeZeroWidth']  // Just safety cleanup
+```
+
+## Debugging Preprocessing
+
+Inspect transformed content before segmentation:
+
+```typescript
+import { applyPreprocessToPage } from 'flappa-doormal';
+
+const transforms = ['removeZeroWidth', 'condenseEllipsis'];
+const page = pages[0];
+
+const before = page.content;
+const after = applyPreprocessToPage(before, page.id, transforms);
+
+console.log('Before:', before);
+console.log('After:', after);
+```
+
+## Performance
+
+Preprocessing is applied once per page before segmentation begins. The performance impact is minimal:
+
+- `removeZeroWidth`: O(n) where n = content length
+- `condenseEllipsis`: O(n) with regex replacement
+- `fixTrailingWaw`: O(n) with regex replacement
+
+For a 1000-page book with average 2KB pages:
+- Total preprocessing: ~50-100ms
+- Segmentation: ~500-2000ms
+
+<Note>
+Preprocessing overhead is negligible compared to pattern matching and segmentation.
+</Note>
+
+## Custom Transforms
+
+Currently, flappa-doormal supports three built-in transforms. For custom normalization:
+
+```typescript
+import { segmentPages } from 'flappa-doormal';
+
+// Apply custom preprocessing manually
+const preprocessed = pages.map(p => ({
+  ...p,
+  content: myCustomNormalization(p.content)
+}));
+
+const segments = segmentPages(preprocessed, {
+  preprocess: ['removeZeroWidth'],  // Then built-in transforms
+  rules: [...]
+});
+```
+
+## Validation Impact
+
+When using `validateSegments()`, ensure you pass the same preprocessing options:
+
+```typescript
+import { segmentPages, validateSegments } from 'flappa-doormal';
+
+const options = {
+  preprocess: ['removeZeroWidth', 'condenseEllipsis'],
+  rules: [...]
+};
+
+const segments = segmentPages(pages, options);
+const report = validateSegments(pages, options, segments);
+
+if (!report.ok) {
+  console.log(report.summary);
+}
+```
+
+<Warning>
+If preprocessing options differ between `segmentPages()` and `validateSegments()`, the validator may report false positives (content not found).
+</Warning>
+
+## Best Practices
+
+<AccordionGroup>
+  <Accordion title="Always Use removeZeroWidth">
+    Even if you don't see issues, invisible characters can cause subtle bugs. Always include `removeZeroWidth` as a safety measure.
+  </Accordion>
+  <Accordion title="Test on Sample Pages First">
+    Before processing a 1000-page book, test preprocessing on 10-20 pages to verify it doesn't corrupt text.
+  </Accordion>
+  <Accordion title="Document Your Preprocessing">
+    Comment why you're using each transform for future maintenance:
+
+    ```typescript
+    preprocess: [
+      'removeZeroWidth',    // PDF extract artifacts
+      'condenseEllipsis',   // Prevents {{tarqim}} false splits
+      { type: 'fixTrailingWaw', min: 50 }  // OCR issue in main content only
+    ]
+    ```
+  </Accordion>
+  <Accordion title="Order Matters">
+    Apply general fixes before specific ones:
+
+    ```typescript
+    // ✅ Good order
+    preprocess: [
+      'removeZeroWidth',    // First: clean invisible chars
+      'condenseEllipsis',   // Then: normalize punctuation
+      'fixTrailingWaw'      // Finally: fix word spacing
+    ]
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Segmenting Hadith" icon="book" href="/guides/segmenting-hadith">
+    Apply preprocessing to hadith collections
+  </Card>
+  <Card title="Pattern Discovery" icon="magnifying-glass" href="/guides/pattern-discovery">
+    Discover patterns after preprocessing
+  </Card>
+  <Card title="Breakpoints" icon="scissors" href="/guides/breakpoints">
+    Use breakpoints after preprocessing
+  </Card>
+  <Card title="Validation" icon="check" href="/guides/validation">
+    Validate preprocessing doesn't corrupt text
+  </Card>
+</CardGroup>

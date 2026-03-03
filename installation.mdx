@@ -1,0 +1,109 @@
+---
+title: Installation
+description: Install flappa-doormal using npm, yarn, pnpm, or bun
+---
+
+## Package Manager
+
+Install flappa-doormal using your preferred package manager:
+
+<CodeGroup>
+
+```bash npm
+npm install flappa-doormal
+```
+
+```bash yarn
+yarn add flappa-doormal
+```
+
+```bash pnpm
+pnpm add flappa-doormal
+```
+
+```bash bun
+bun add flappa-doormal
+```
+
+</CodeGroup>
+
+## Requirements
+
+- **Node.js**: 24.0.0 or higher
+- **Bun**: 1.3.8 or higher (if using Bun runtime)
+
+## Verify Installation
+
+Create a simple test file to verify the installation:
+
+```typescript test.ts
+import { segmentPages } from 'flappa-doormal';
+
+const pages = [
+  { id: 1, content: '١ - First hadith' },
+  { id: 1, content: '٢ - Second hadith' },
+];
+
+const segments = segmentPages(pages, {
+  rules: [{
+    lineStartsAfter: ['{{raqms}} {{dash}} '],
+    split: 'at',
+  }]
+});
+
+console.log(segments);
+// [
+//   { content: 'First hadith', from: 1 },
+//   { content: 'Second hadith', from: 1 }
+// ]
+```
+
+Run the test:
+
+<CodeGroup>
+
+```bash Node.js
+node test.ts
+```
+
+```bash Bun
+bun test.ts
+```
+
+</CodeGroup>
+
+## TypeScript Support
+
+flappa-doormal is written in TypeScript and includes full type definitions. No additional `@types` packages are needed.
+
+```typescript
+import type { Segment, SplitRule, SegmentationOptions } from 'flappa-doormal';
+
+// Full IntelliSense support for all types
+const options: SegmentationOptions = {
+  rules: [{
+    lineStartsWith: ['{{basmalah}}'],
+    split: 'at',
+  }],
+  maxPages: 2,
+};
+```
+
+## Package Information
+
+- **License**: MIT
+- **Package name**: `flappa-doormal`
+- **Repository**: [github.com/ragaeeb/flappa-doormal](https://github.com/ragaeeb/flappa-doormal)
+- **npm**: [@latest](https://www.npmjs.com/package/flappa-doormal)
+- **Bundle size**: ~17 KB (gzipped ~5.7 KB)
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Quick Start" icon="rocket" href="/quickstart">
+    Get started with your first segmentation
+  </Card>
+  <Card title="Template Syntax" icon="code" href="/concepts/template-syntax">
+    Learn the template token system
+  </Card>
+</CardGroup>

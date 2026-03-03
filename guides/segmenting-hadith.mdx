@@ -1,0 +1,314 @@
+---
+title: Segmenting Hadith Collections
+description: Complete guide to splitting hadith books into individual segments with metadata extraction
+---
+
+## Overview
+
+Segmenting hadith collections is one of the most common use cases for flappa-doormal. This guide covers extracting individual hadiths from continuous text, capturing numbers and metadata, and handling multi-page spans.
+
+## Basic Hadith Segmentation
+
+Most hadith collections use a numbered format: `٦٦٩٦ - حَدَّثَنَا أَبُو بَكْرٍ...`
+
+### Using `{{numbered}}` Token
+
+For the common "number - content" format, use the `{{numbered}}` token:
+
+```typescript
+import { segmentPages } from 'flappa-doormal';
+
+const pages = [
+  { id: 1, content: '٦٦٩٦ - حَدَّثَنَا أَبُو بَكْرٍ عَنِ النَّبِيِّ...' },
+  { id: 1, content: '٦٦٩٧ - أَخْبَرَنَا عُمَرُ قَالَ...' },
+  { id: 2, content: '٦٦٩٨ - حَدَّثَنِي مُحَمَّدٌ...' },
+];
+
+const segments = segmentPages(pages, {
+  rules: [{
+    lineStartsAfter: ['{{numbered}}'],
+    split: 'at',
+    meta: { type: 'hadith' }
+  }]
+});
+```
+
+<Warning>
+Use `lineStartsAfter` (not `lineStartsWith`) to remove the number prefix from the output content. The content will start with the hadith text itself.
+</Warning>
+
+### Capturing Hadith Numbers
+
+To extract hadith numbers into metadata, use named captures:
+
+```typescript
+const segments = segmentPages(pages, {
+  rules: [{
+    lineStartsAfter: ['{{raqms:hadithNum}} {{dash}} '],
+    split: 'at',
+    meta: { type: 'hadith' }
+  }]
+});
+
+// Each segment has:
+// - content: The hadith text (without number prefix)
+// - from/to: Page range
+// - meta: { type: 'hadith', hadithNum: '٦٦٩٦' }
+```
+
+## Hierarchical Structures
+
+Many hadith collections include books (كتاب) and chapters (باب):
+
+```typescript
+const segments = segmentPages(pages, {
+  rules: [
+    // 1. Book headers (highest priority)
+    { 
+      fuzzy: true, 
+      lineStartsAfter: ['{{kitab:book}} '], 
+      split: 'at', 
+      meta: { type: 'book' } 
+    },
+    // 2. Chapter headers
+    { 
+      fuzzy: true, 
+      lineStartsAfter: ['{{bab:section}} '], 
+      split: 'at', 
+      meta: { type: 'chapter' } 
+    },
+    // 3. Individual hadiths
+    { 
+      lineStartsAfter: ['{{raqms:num}} {{dash}} '], 
+      split: 'at', 
+      meta: { type: 'hadith' } 
+    },
+  ]
+});
+```
+
+<Note>
+Rules are processed in order. Put more specific patterns (books, chapters) before generic ones (hadiths).
+</Note>
+
+## Volume and Page References
+
+Some collections include volume/page references:
+
+```typescript
+const segments = segmentPages(pages, {
+  rules: [{
+    lineStartsAfter: ['{{raqms:vol}}/{{raqms:page}} {{dash}} '],
+    split: 'at'
+  }]
+});
+
+// Metadata: { vol: '٣', page: '٤٥٦' }
+```
+
+## Narrator Phrase Detection
+
+The `{{naql}}` token matches common narrator phrases (حدثنا، أخبرنا، etc.):
+
+```typescript
+const segments = segmentPages(pages, {
+  rules: [{
+    fuzzy: true,
+    lineStartsWith: ['{{naql:phrase}}'],
+    split: 'at'
+  }]
+});
+
+// meta.phrase captures which phrase was matched:
+// 'حدثنا', 'أخبرنا', 'حدثني', etc.
+```
+
+<Tabs>
+  <Tab title="With Page Guard">
+    Prevent false splits when a narrator phrase appears mid-page but continues from previous page:
+
+    ```typescript
+    const segments = segmentPages(pages, {
+      rules: [{
+        fuzzy: true,
+        lineStartsWith: ['{{naql}}'],
+        split: 'at',
+        pageStartGuard: '{{tarqim}}' // Only split at page start if previous page ended with punctuation
+      }]
+    });
+    ```
+  </Tab>
+  <Tab title="Without Page Guard">
+    Basic narrator phrase detection:
+
+    ```typescript
+    const segments = segmentPages(pages, {
+      rules: [{
+        fuzzy: true,
+        lineStartsWith: ['{{naql}}'],
+        split: 'at'
+      }]
+    });
+    ```
+  </Tab>
+</Tabs>
+
+## Handling Multi-Page Hadiths
+
+Long hadiths may span multiple pages. Use `maxPages` and breakpoints to control segment size:
+
+```typescript
+const segments = segmentPages(pages, {
+  rules: [{
+    lineStartsAfter: ['{{numbered}}'],
+    split: 'at'
+  }],
+  maxPages: 2,
+  breakpoints: [
+    '{{tarqim}}', // Split at punctuation
+    '\n',         // Split at line breaks
+    ''            // Fallback: split at page boundary
+  ],
+  prefer: 'longer'
+});
+```
+
+<Steps>
+  <Step title="Structural Rules Apply First">
+    Rules create initial segments based on hadith numbers, books, chapters.
+  </Step>
+  <Step title="Breakpoints Split Oversized Segments">
+    Only segments exceeding `maxPages` are processed by breakpoints.
+  </Step>
+  <Step title="Patterns Tried in Order">
+    The first matching breakpoint pattern wins. Empty string `''` always matches (page boundary).
+  </Step>
+</Steps>
+
+## Rijāl/Takhrīj Source Abbreviations
+
+For narrator biography books using source codes:
+
+```typescript
+const segments = segmentPages(pages, {
+  rules: [{
+    lineStartsAfter: ['{{raqms:num}} {{rumuz}}:'],
+    split: 'at'
+  }]
+});
+
+// Matches: ١١١٨ ع: ...   /   ١١١٨ خ سي: ...  /  ١١١٨ خ فق: ...
+// meta: { num: '١١١٨' }
+```
+
+Supported codes:
+- Single-letter: `ع`, `خ`, `م`, `د`, etc.
+- Two-letter: `خت`, `عس`, `سي`, etc.
+- Special: `٤` (the four Sunan), `تمييز` (jarḥ wa taʿdīl)
+
+## ASCII vs Arabic-Indic Numerals
+
+Modern digitizations may mix numeral systems. Use separate tokens:
+
+<Tabs>
+  <Tab title="Arabic-Indic (٠-٩)">
+    ```typescript
+    {
+      lineStartsAfter: ['{{raqms:num}} {{dash}} '],
+      split: 'at'
+    }
+    ```
+  </Tab>
+  <Tab title="ASCII (0-9)">
+    ```typescript
+    {
+      lineStartsAfter: ['{{nums:num}} {{dash}} '],
+      split: 'at'
+    }
+    ```
+  </Tab>
+  <Tab title="Mixed">
+    ```typescript
+    rules: [
+      { lineStartsAfter: ['{{raqms:num}} {{dash}} '], split: 'at' },
+      { lineStartsAfter: ['{{nums:num}} {{dash}} '], split: 'at' }
+    ]
+    ```
+  </Tab>
+</Tabs>
+
+## Fuzzy Matching for Diacritics
+
+Enable fuzzy matching to handle diacritic variations:
+
+```typescript
+const segments = segmentPages(pages, {
+  rules: [{
+    fuzzy: true,
+    lineStartsAfter: ['{{kitab:book}} '],
+    split: 'at'
+  }]
+});
+
+// Matches both:
+// - 'كِتَابُ الصلاة' (with diacritics)
+// - 'كتاب الصيام' (without diacritics)
+```
+
+<Note>
+Tokens `{{bab}}`, `{{kitab}}`, `{{basmalah}}`, `{{fasl}}`, and `{{naql}}` enable fuzzy by default unless you set `fuzzy: false`.
+</Note>
+
+## Complete Example
+
+Combining all techniques:
+
+```typescript
+import { segmentPages } from 'flappa-doormal';
+
+const segments = segmentPages(pages, {
+  preprocess: ['removeZeroWidth', 'condenseEllipsis'],
+  rules: [
+    // Books
+    { 
+      fuzzy: true, 
+      lineStartsWith: ['{{kitab}}'], 
+      split: 'at', 
+      meta: { type: 'book' } 
+    },
+    // Chapters
+    { 
+      fuzzy: true, 
+      lineStartsWith: ['{{bab}}'], 
+      split: 'at', 
+      meta: { type: 'chapter' } 
+    },
+    // Hadiths with number capture
+    { 
+      lineStartsAfter: ['{{raqms:hadithNum}} {{dash}} '], 
+      split: 'at', 
+      meta: { type: 'hadith' } 
+    },
+  ],
+  maxPages: 2,
+  breakpoints: ['{{tarqim}}', '\n', ''],
+  prefer: 'longer'
+});
+```
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Pattern Discovery" icon="magnifying-glass" href="/guides/pattern-discovery">
+    Automatically discover patterns in your hadith collection
+  </Card>
+  <Card title="Metadata Extraction" icon="database" href="/guides/metadata-extraction">
+    Extract complex metadata with named captures
+  </Card>
+  <Card title="Validation" icon="check" href="/guides/validation">
+    Validate segmentation output for quality assurance
+  </Card>
+  <Card title="Preprocessing" icon="wand-magic-sparkles" href="/guides/preprocessing">
+    Clean OCR artifacts and normalize text
+  </Card>
+</CardGroup>

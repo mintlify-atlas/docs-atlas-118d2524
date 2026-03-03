@@ -1,0 +1,152 @@
+---
+title: analyzeCommonLineStarts
+description: Analyze pages and return the most common line-start patterns
+---
+
+## Function Signature
+
+```typescript
+export const analyzeCommonLineStarts = (
+    pages: Page[],
+    options: LineStartAnalysisOptions = {},
+): CommonLineStartPattern[];
+```
+
+Analyzes pages and returns the most common line-start patterns (top K). Scans lines across pages and returns common template-like line-start signatures tokenized with `TOKEN_PATTERNS`. Intended to help you quickly discover rule candidates without using an LLM.
+
+## Parameters
+
+<ParamField path="pages" type="Page[]" required>
+  Array of page objects with `id` and `content` properties
+</ParamField>
+
+<ParamField path="options" type="LineStartAnalysisOptions">
+  Configuration options for the analysis
+  
+  <ParamField path="topK" type="number" default="40">
+    Maximum number of patterns to return (applied after sorting)
+  </ParamField>
+  
+  <ParamField path="prefixChars" type="number" default="60">
+    Maximum characters to analyze from the start of each line
+  </ParamField>
+  
+  <ParamField path="minLineLength" type="number" default="6">
+    Minimum line length to consider for analysis
+  </ParamField>
+  
+  <ParamField path="minCount" type="number" default="3">
+    Minimum occurrences required for a pattern to be included
+  </ParamField>
+  
+  <ParamField path="maxExamples" type="number" default="1">
+    Maximum example lines to include per pattern
+  </ParamField>
+  
+  <ParamField path="includeFirstWordFallback" type="boolean" default="true">
+    Whether to fall back to first word if no tokens match
+  </ParamField>
+  
+  <ParamField path="normalizeArabicDiacritics" type="boolean" default="true">
+    Strip diacritics before matching (so `وأَخْبَرَنَا` matches `{{naql}}`)
+  </ParamField>
+  
+  <ParamField path="sortBy" type="'specificity' | 'count'" default="'specificity'">
+    Sort patterns by specificity (token count + literal length) or frequency
+  </ParamField>
+  
+  <ParamField path="lineFilter" type="(line: string, pageId: number) => boolean">
+    Optional filter to restrict which lines are analyzed (e.g., only Markdown headings)
+  </ParamField>
+  
+  <ParamField path="prefixMatchers" type="RegExp[]" default="[/^#+/u]">
+    Regex patterns to consume syntactic prefixes before tokenization (e.g., Markdown headings)
+  </ParamField>
+  
+  <ParamField path="whitespace" type="'regex' | 'space'" default="'regex'">
+    Use `\\s*` placeholders (regex) or literal spaces in returned signatures
+  </ParamField>
+</ParamField>
+
+## Return Value
+
+<ResponseField name="CommonLineStartPattern[]" type="array">
+  Array of detected line-start patterns sorted by the specified criteria
+  
+  <ResponseField name="pattern" type="string">
+    Template-like signature with `{{token}}` placeholders (e.g., `"{{raqms}} {{dash}}"`)
+  </ResponseField>
+  
+  <ResponseField name="count" type="number">
+    Number of occurrences of this pattern across all pages
+  </ResponseField>
+  
+  <ResponseField name="examples" type="LineStartPatternExample[]">
+    Array of example lines matching this pattern
+    
+    <ResponseField name="line" type="string">
+      The full line text
+    </ResponseField>
+    
+    <ResponseField name="pageId" type="number">
+      Page ID where this example was found
+    </ResponseField>
+  </ResponseField>
+</ResponseField>
+
+## Examples
+
+### Basic Usage
+
+```typescript
+import { analyzeCommonLineStarts } from 'flappa-doormal';
+
+const pages = [
+  { id: 1, content: '٣٤ - حدثنا محمد\n٣٥ - أخبرنا أحمد' },
+  { id: 2, content: '٣٦ - حدثنا علي\n٣٧ - حدثنا سعيد' },
+];
+
+const patterns = analyzeCommonLineStarts(pages);
+// [
+//   { pattern: '{{raqms}} {{dash}} {{naql}}', count: 4, examples: [...] }
+// ]
+```
+
+### Sort by Frequency
+
+```typescript
+// Get top 20 most frequent patterns
+const top20 = analyzeCommonLineStarts(pages, { 
+  sortBy: 'count', 
+  topK: 20 
+});
+```
+
+### Filter Markdown Headings Only
+
+```typescript
+// Only analyze Markdown headings
+const headings = analyzeCommonLineStarts(pages, {
+  lineFilter: (line) => line.startsWith('#'),
+  sortBy: 'count',
+});
+```
+
+### Custom Prefix Matchers
+
+```typescript
+// Handle blockquotes and headings
+const quoted = analyzeCommonLineStarts(pages, {
+  lineFilter: (line) => line.startsWith('>') || line.startsWith('#'),
+  prefixMatchers: [/^>+/u, /^#+/u],
+  sortBy: 'count',
+});
+```
+
+## Notes
+
+- Returns template-like signatures with `{{token}}` syntax
+- Literal `()[]` characters are NOT escaped in output (template patterns auto-escape them later)
+- If you reuse a signature inside a raw `regex` rule, you may need to escape literal brackets yourself
+- `topK` is applied AFTER sorting
+- Prefix matchers consume syntactic prefixes (like `##`) before tokenization, so you see variations after the prefix instead of collapsing to just the prefix

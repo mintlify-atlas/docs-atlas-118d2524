@@ -1,0 +1,358 @@
+---
+title: Error Recovery
+description: Recovering content stripped by mistaken lineStartsAfter rules
+---
+
+## Overview
+
+When you accidentally use `lineStartsAfter` instead of `lineStartsWith`, the matched marker is stripped from the output. The `recoverMistakenLineStartsAfterMarkers` function can restore this lost content.
+
+## The Problem
+
+```typescript
+// Input page
+const pages = [{ id: 1, content: 'وروى أحمد\nوذكر خالد' }];
+
+// ❌ Mistaken use of lineStartsAfter
+const options = {
+  rules: [
+    { lineStartsAfter: ['وروى '] },  // Should be lineStartsWith
+    { lineStartsAfter: ['وذكر '] }
+  ]
+};
+
+const segments = segmentPages(pages, options);
+// segments[0].content: 'أحمد'  (lost 'وروى ')
+// segments[1].content: 'خالد'  (lost 'وذكر ')
+```
+
+## The Solution
+
+```typescript
+import { recoverMistakenLineStartsAfterMarkers } from 'flappa-doormal';
+
+const recovered = recoverMistakenLineStartsAfterMarkers(
+  pages,
+  segments,
+  options,
+  { type: 'rule_indices', indices: [0, 1] }  // Select rules to fix
+);
+
+// recovered.segments[0].content: 'وروى أحمد'  ✅
+// recovered.segments[1].content: 'وذكر خالد'  ✅
+```
+
+## Function Signature
+
+```typescript
+function recoverMistakenLineStartsAfterMarkers(
+  pages: Page[],
+  segments: Segment[],
+  options: SegmentationOptions,
+  selector: MarkerRecoverySelector,
+  opts?: {
+    mode?: 'rerun_only' | 'best_effort_then_rerun';
+    normalizeCompare?: 'none' | 'whitespace' | 'whitespace_and_nfkc';
+  }
+): { segments: Segment[]; report: MarkerRecoveryReport };
+```
+
+## Selector Types
+
+### 1. Rule Indices
+
+Select specific rules by their index in the `rules` array:
+
+```typescript
+const selector = {
+  type: 'rule_indices',
+  indices: [0, 2]  // Fix rules at index 0 and 2
+};
+```
+
+### 2. Pattern Matching
+
+Select rules by their pattern strings:
+
+```typescript
+const selector = {
+  type: 'lineStartsAfter_patterns',
+  patterns: ['وروى ', 'وذكر '],
+  match: 'exact'  // or 'normalized' for whitespace-insensitive matching
+};
+```
+
+### 3. Predicate Function
+
+Select rules using custom logic:
+
+```typescript
+const selector = {
+  type: 'predicate',
+  predicate: (rule, index) => {
+    // Recover all rules with specific metadata
+    return rule.meta?.recover === true;
+  }
+};
+```
+
+## Recovery Modes
+
+<Accordion title="rerun_only (Default)">
+**How it works:**
+1. Converts selected `lineStartsAfter` rules to `lineStartsWith`
+2. Re-runs segmentation with fixed rules
+3. Aligns original segments with re-run output
+4. Merges recovered content back
+
+**Pros:**
+- Deterministic and reliable
+- Handles complex cases (fuzzy matching, token expansion)
+
+**Cons:**
+- Requires re-running segmentation
+- Slower for large books
+</Accordion>
+
+<Accordion title="best_effort_then_rerun">
+**How it works:**
+1. **Stage 1**: Attempts anchor-based recovery without re-running
+   - Finds unique prefix in original page content
+   - Matches marker at line start before the prefix
+   - Prepends marker to segment content
+2. **Stage 2**: Falls back to rerun for unresolved segments
+
+**Pros:**
+- Faster for simple cases (no re-run needed)
+- Reports which strategy was used per segment
+
+**Cons:**
+- Stage 1 may fail for ambiguous content
+- More complex logic
+</Accordion>
+
+## Recovery Report
+
+```typescript
+interface MarkerRecoveryReport {
+  summary: {
+    mode: 'rerun_only' | 'best_effort_then_rerun';
+    totalSegments: number;
+    recovered: number;      // Successfully recovered
+    unchanged: number;      // Already had marker (idempotent)
+    unresolved: number;     // Could not recover
+  };
+  details: Array<{
+    segmentIndex: number;
+    status: 'recovered' | 'unchanged' | 'unresolved_alignment' | 'unresolved_selector';
+    strategy: 'rerun' | 'stage1' | 'none';
+    from: number;
+    to?: number;
+    originalStartPreview: string;
+    recoveredStartPreview?: string;
+    recoveredPrefixPreview?: string;
+    notes?: string[];
+  }>;
+  warnings: string[];
+  errors: string[];
+}
+```
+
+## Examples
+
+### Basic Recovery
+
+```typescript
+const pages = [{ id: 1, content: 'وروى أحمد\nوذكر خالد' }];
+const options = {
+  rules: [
+    { lineStartsAfter: ['وروى '] },
+    { lineStartsAfter: ['وذكر '] }
+  ]
+};
+
+const segments = segmentPages(pages, options);
+const { segments: fixed, report } = recoverMistakenLineStartsAfterMarkers(
+  pages,
+  segments,
+  options,
+  { type: 'rule_indices', indices: [0, 1] }
+);
+
+console.log(report.summary.recovered);  // 2
+console.log(fixed[0].content);          // 'وروى أحمد'
+```
+
+### Selective Recovery
+
+Recover some rules but leave others unchanged:
+
+```typescript
+const options = {
+  rules: [
+    { lineStartsAfter: ['وروى '] },           // Mistaken (index 0)
+    { lineStartsAfter: ['## '], meta: { type: 'chapter' } },  // Legitimate (index 1)
+    { lineStartsAfter: ['وذكر '] }            // Mistaken (index 2)
+  ]
+};
+
+const segments = segmentPages(pages, options);
+const { segments: fixed } = recoverMistakenLineStartsAfterMarkers(
+  pages,
+  segments,
+  options,
+  { type: 'rule_indices', indices: [0, 2] }  // Only fix 0 and 2
+);
+
+// fixed[0].content: 'وروى أحمد'    ✅ Recovered
+// fixed[1].content: 'عنوان'        ✅ Still stripped (legitimate use)
+// fixed[2].content: 'وذكر خالد'    ✅ Recovered
+```
+
+### With Breakpoints
+
+When segments are split by breakpoints, only the first piece gets the marker:
+
+```typescript
+const pages = [
+  { id: 1, content: 'وروى أحمد نص طويل' },
+  { id: 2, content: 'تكملة النص' }
+];
+
+const options = {
+  rules: [{ lineStartsAfter: ['وروى '] }],
+  maxPages: 0,        // Force split at page boundary
+  breakpoints: ['']   // Page boundary fallback
+};
+
+const segments = segmentPages(pages, options);
+// segments[0]: from=1, content='أحمد نص طويل'
+// segments[1]: from=2, content='تكملة النص'
+
+const { segments: fixed } = recoverMistakenLineStartsAfterMarkers(
+  pages,
+  segments,
+  options,
+  { type: 'rule_indices', indices: [0] }
+);
+
+// fixed[0].content: 'وروى أحمد نص طويل'  ✅ First piece gets marker
+// fixed[1].content: 'تكملة النص'          ✅ Second piece unchanged
+```
+
+### Idempotent Recovery
+
+Recovery is idempotent - running it twice won't double-prepend markers:
+
+```typescript
+const once = recoverMistakenLineStartsAfterMarkers(pages, segments, options, selector);
+const twice = recoverMistakenLineStartsAfterMarkers(pages, once.segments, options, selector);
+
+// twice.segments === once.segments (no change)
+// twice.report.summary.recovered === 0
+// twice.report.details[0].status === 'unchanged'
+```
+
+## Common Patterns
+
+<Accordion title="Recover All Rules">
+```typescript
+const allIndices = options.rules
+  .map((rule, i) => 'lineStartsAfter' in rule ? i : -1)
+  .filter(i => i >= 0);
+
+const { segments: fixed } = recoverMistakenLineStartsAfterMarkers(
+  pages,
+  segments,
+  options,
+  { type: 'rule_indices', indices: allIndices }
+);
+```
+</Accordion>
+
+<Accordion title="Recover by Metadata Flag">
+```typescript
+// Mark rules in UI with { meta: { needsRecovery: true } }
+const { segments: fixed } = recoverMistakenLineStartsAfterMarkers(
+  pages,
+  segments,
+  options,
+  {
+    type: 'predicate',
+    predicate: (rule) => rule.meta?.needsRecovery === true
+  }
+);
+```
+</Accordion>
+
+<Accordion title="Check Recovery Status">
+```typescript
+const { report } = recoverMistakenLineStartsAfterMarkers(pages, segments, options, selector);
+
+if (report.errors.length > 0) {
+  console.error('Recovery errors:', report.errors);
+}
+
+if (report.summary.unresolved > 0) {
+  console.warn(`${report.summary.unresolved} segments could not be recovered`);
+  report.details
+    .filter(d => d.status.startsWith('unresolved'))
+    .forEach(d => console.log(`Segment ${d.segmentIndex}:`, d.notes));
+}
+
+console.log(`Successfully recovered ${report.summary.recovered} segments`);
+```
+</Accordion>
+
+## Limitations
+
+<Warning>
+- **Requires original pages**: Recovery needs access to the original page content
+- **Fuzzy matching complexity**: Auto-fuzzy tokens (`{{bab}}`, `{{naql}}`, etc.) may produce unexpected markers
+- **Token expansion**: Ensure recovery uses the same token compilation as original segmentation
+- **Page joiner differences**: Matching uses `\n` separators, output may use `space` or `newline`
+</Warning>
+
+## Implementation Details
+
+From `src/recovery.ts:673-725`:
+
+```typescript
+export function recoverMistakenLineStartsAfterMarkers(
+  pages: Page[],
+  segments: Segment[],
+  options: SegmentationOptions,
+  selector: MarkerRecoverySelector,
+  opts?: { mode?: 'rerun_only' | 'best_effort_then_rerun'; normalizeCompare?: 'none' | 'whitespace' | 'whitespace_and_nfkc' }
+): { report: MarkerRecoveryReport; segments: Segment[] } {
+    const mode = opts?.mode ?? 'rerun_only';
+    const normalizeCompare = opts?.normalizeCompare ?? 'whitespace';
+
+    // Resolve selector to rule indices
+    const resolved = resolveSelectorToRuleIndices(options, selector);
+    if (resolved.indices.size === 0) {
+        return buildNoSelectionResult(segments, reportBase, mode, resolved.errors);
+    }
+
+    // Stage 1: Best-effort anchor-based recovery (if enabled)
+    const stage1 = runStage1IfEnabled(pages, segments, options, resolved.indices, mode);
+
+    // Stage 2: Rerun segmentation with fixed rules
+    const fixedOptions = buildFixedOptions(options, resolved.indices);
+    const fixedSegments = segmentPages(pages, fixedOptions);
+    const merged = mergeWithRerun({
+        fixedSegments,
+        originalSegments: segments,
+        stage1RecoveredAtIndex: stage1.recoveredAtIndex,
+        normalizeCompare,
+        // ...
+    });
+
+    return { report, segments: merged.segments };
+}
+```
+
+## See Also
+
+- [Pattern Types](/core/split-rules#linestartsafter) - Understanding `lineStartsAfter` vs `lineStartsWith`
+- [Debugging](/advanced/debugging) - Debug mode to inspect rule matches

@@ -1,0 +1,424 @@
+---
+title: "Token Utilities"
+description: "Functions for expanding tokens, applying named captures, and working with template patterns"
+---
+
+## Overview
+
+Token utilities provide functions for expanding template tokens into regex patterns, managing named captures, and validating token usage.
+
+## Core Functions
+
+### expandTokens
+
+Expands template tokens to regex patterns (simple version, no captures).
+
+```typescript
+import { expandTokens } from 'flappa-doormal';
+
+expandTokens('، {{raqms}}')        // → '، [\\u0660-\\u0669]+'
+expandTokens('{{raqm}}*')          // → '[\\u0660-\\u0669]*'
+expandTokens('{{dash}}{{raqm}}')   // → '[-–—ـ][\\u0660-\\u0669]'
+expandTokens('{{unknown}}')        // → '{{unknown}}' (left as-is)
+```
+
+<ParamField path="query" type="string" required>
+  Template string containing `{{token}}` placeholders
+</ParamField>
+
+<ParamField path="returns" type="string">
+  Expanded regex pattern string
+</ParamField>
+
+### expandTokensWithCaptures
+
+Expands tokens with support for named captures. This is the primary token expansion function.
+
+```typescript
+import { expandTokensWithCaptures } from 'flappa-doormal';
+
+// Simple expansion
+expandTokensWithCaptures('{{raqms}} {{dash}}')
+// → { pattern: '[٠-٩]+ [-–—ـ]', captureNames: [], hasCaptures: false }
+
+// Named capture
+expandTokensWithCaptures('{{raqms:num}} {{dash}}')
+// → { 
+//   pattern: '(?<num>[٠-٩]+) [-–—ـ]',
+//   captureNames: ['num'],
+//   hasCaptures: true
+// }
+
+// Capture-only token
+expandTokensWithCaptures('{{raqms:num}} {{dash}} {{:content}}')
+// → {
+//   pattern: '(?<num>[٠-٩]+) [-–—ـ] (?<content>.+)',
+//   captureNames: ['num', 'content'],
+//   hasCaptures: true
+// }
+```
+
+<ParamField path="query" type="string" required>
+  Template string with `{{token}}`, `{{token:name}}`, or `{{:name}}` syntax
+</ParamField>
+
+<ParamField path="fuzzyTransform" type="(pattern: string) => string">
+  Optional function to transform Arabic text for fuzzy matching
+  
+  Typically `makeDiacriticInsensitive` from the fuzzy module. Applied to both token patterns and plain Arabic text between tokens.
+</ParamField>
+
+<ParamField path="capturePrefix" type="string">
+  Optional prefix to add to all capture group names
+  
+  Useful for avoiding name collisions when combining patterns
+</ParamField>
+
+<ParamField path="returns" type="ExpandResult">
+  Object with expanded pattern, capture names, and capture flag
+  
+  ```typescript
+  {
+    pattern: string;        // Expanded regex pattern
+    captureNames: string[]; // Names from {{token:name}} syntax
+    hasCaptures: boolean;   // Whether pattern has captures
+  }
+  ```
+</ParamField>
+
+### Token Syntax
+
+Three syntax forms are supported:
+
+- `{{token}}` - Expands to pattern (no capture group)
+- `{{token:name}}` - Expands to `(?<name>pattern)` (named capture)
+- `{{:name}}` - Expands to `(?<name>.+)` (capture anything)
+
+### templateToRegex
+
+Converts a template string to a compiled RegExp.
+
+```typescript
+import { templateToRegex } from 'flappa-doormal';
+
+templateToRegex('، {{raqms}}')  // → /، [٠-٩]+/u
+templateToRegex('{{raqms}}+')   // → /[٠-٩]++/u (might be invalid)
+templateToRegex('(((')          // → null (invalid regex)
+```
+
+<ParamField path="template" type="string" required>
+  Template string containing `{{token}}` placeholders
+</ParamField>
+
+<ParamField path="returns" type="RegExp | null">
+  Compiled RegExp with 'u' flag, or `null` if pattern is invalid
+</ParamField>
+
+<Warning>
+  This function dynamically compiles regular expressions from template strings. If templates may come from untrusted sources, be aware of potential ReDoS (Regular Expression Denial of Service) risks.
+</Warning>
+
+## Named Capture Management
+
+### applyTokenMappings
+
+Applies named captures to a template string.
+
+```typescript
+import { applyTokenMappings } from 'flappa-doormal';
+
+applyTokenMappings(
+  '{{raqms}} {{dash}}',
+  [{ token: 'raqms', name: 'num' }]
+)
+// → '{{raqms:num}} {{dash}}'
+
+applyTokenMappings(
+  '{{raqms}} - {{harf}}',
+  [
+    { token: 'raqms', name: 'number' },
+    { token: 'harf', name: 'letter' }
+  ]
+)
+// → '{{raqms:number}} - {{harf:letter}}'
+```
+
+<ParamField path="template" type="string" required>
+  Template string to transform
+</ParamField>
+
+<ParamField path="mappings" type="TokenMapping[]" required>
+  Array of token-to-capture mappings
+  
+  ```typescript
+  type TokenMapping = {
+    token: string;  // Token name (without braces)
+    name: string;   // Capture group name
+  }
+  ```
+</ParamField>
+
+<ParamField path="returns" type="string">
+  Template with captures applied
+</ParamField>
+
+### Behavior Notes
+
+- Only affects exact matches of `{{token}}`
+- Does NOT affect tokens that already have a capture name (e.g., `{{token:existing}}`)
+- Does NOT affect capture-only tokens (e.g., `{{:name}}`)
+- Empty token or name values are skipped
+
+### stripTokenMappings
+
+Removes named captures from a template string.
+
+```typescript
+import { stripTokenMappings } from 'flappa-doormal';
+
+stripTokenMappings('{{raqms:num}} {{dash}}')
+// → '{{raqms}} {{dash}}'
+
+stripTokenMappings('{{:content}}')
+// → '{{}}' (invalid/empty)
+```
+
+<ParamField path="template" type="string" required>
+  Template string to strip
+</ParamField>
+
+<ParamField path="returns" type="string">
+  Template with capture names removed
+</ParamField>
+
+<Warning>
+  `{{:name}}` patterns become `{{}}` which is invalid. This function is mainly for normalizing templates for storage or comparison.
+</Warning>
+
+### withCapture
+
+Helper to wrap a token constant with a named capture.
+
+```typescript
+import { Token, withCapture } from 'flappa-doormal';
+
+withCapture(Token.RAQMS, 'num')
+// → '{{raqms:num}}'
+
+const pattern = withCapture(Token.RAQMS, 'num') + ' ' + Token.DASH + ' ';
+// → '{{raqms:num}} {{dash}} '
+```
+
+<ParamField path="token" type="string" required>
+  Token constant (from `Token.*`) or token string in `{{token}}` format
+</ParamField>
+
+<ParamField path="name" type="string" required>
+  Capture group name
+</ParamField>
+
+<ParamField path="returns" type="string">
+  Token with capture syntax: `{{token:name}}`
+</ParamField>
+
+## Introspection Functions
+
+### containsTokens
+
+Checks if a string contains template tokens.
+
+```typescript
+import { containsTokens } from 'flappa-doormal';
+
+containsTokens('{{raqms}} {{dash}}')  // → true
+containsTokens('plain text')          // → false
+containsTokens('[٠-٩]+ - ')           // → false (raw regex)
+```
+
+<ParamField path="query" type="string" required>
+  String to check for tokens
+</ParamField>
+
+<ParamField path="returns" type="boolean">
+  `true` if string contains at least one `{{token}}` pattern
+</ParamField>
+
+### getAvailableTokens
+
+Lists all available token names.
+
+```typescript
+import { getAvailableTokens } from 'flappa-doormal';
+
+getAvailableTokens()
+// → ['bab', 'basmalah', 'bullet', 'dash', 'fasl', 'harf', 'harfs',
+//    'hr', 'kitab', 'naql', 'newline', 'num', 'nums', 'numbered',
+//    'raqm', 'raqms', 'rumuz', 'tarqim']
+```
+
+<ParamField path="returns" type="string[]">
+  Array of token names defined in `TOKEN_PATTERNS`
+</ParamField>
+
+### getTokenPattern
+
+Gets the regex pattern for a specific token.
+
+```typescript
+import { getTokenPattern } from 'flappa-doormal';
+
+getTokenPattern('raqms')    // → '[\\u0660-\\u0669]+'
+getTokenPattern('dash')     // → '[-–—ـ]'
+getTokenPattern('unknown')  // → undefined
+```
+
+<ParamField path="tokenName" type="string" required>
+  Token name to look up (e.g., 'raqms', 'dash')
+</ParamField>
+
+<ParamField path="returns" type="string | undefined">
+  Regex pattern string, or `undefined` if token doesn't exist
+</ParamField>
+
+## Fuzzy Matching
+
+### shouldDefaultToFuzzy
+
+Checks if patterns contain tokens that should default to fuzzy matching.
+
+```typescript
+import { shouldDefaultToFuzzy } from 'flappa-doormal';
+
+shouldDefaultToFuzzy('{{bab}} الإيمان')      // → true
+shouldDefaultToFuzzy('{{raqms}} {{dash}}')   // → false
+shouldDefaultToFuzzy(['{{kitab}}', '{{raqms}}'])  // → true
+```
+
+<ParamField path="patterns" type="string | string[]" required>
+  Single pattern string or array of pattern strings
+</ParamField>
+
+<ParamField path="returns" type="boolean">
+  `true` if any pattern contains a fuzzy-default token
+</ParamField>
+
+### Fuzzy-Default Tokens
+
+These tokens auto-enable fuzzy matching:
+
+- `{{bab}}` - باب
+- `{{basmalah}}` - بسم الله
+- `{{fasl}}` - فصل / مسألة
+- `{{kitab}}` - كتاب
+- `{{naql}}` - حدثنا, أخبرنا, etc.
+
+## Composite Tokens
+
+### expandCompositeTokensInTemplate
+
+Expands composite tokens (tokens that reference other tokens) in templates.
+
+```typescript
+import { expandCompositeTokensInTemplate } from 'flappa-doormal';
+
+expandCompositeTokensInTemplate('{{numbered}}')
+// → '{{raqms}} {{dash}} '
+```
+
+<ParamField path="template" type="string" required>
+  Template string containing composite tokens
+</ParamField>
+
+<ParamField path="returns" type="string">
+  Template with composite tokens expanded to their underlying tokens
+</ParamField>
+
+### Current Composite Tokens
+
+- `{{numbered}}` - Expands to `{{raqms}} {{dash}} ` (common hadith numbering)
+
+## Type Definitions
+
+```typescript
+export type ExpandResult = {
+  pattern: string;        // Expanded regex pattern
+  captureNames: string[]; // Names from {{token:name}} syntax
+  hasCaptures: boolean;   // Whether pattern has captures
+};
+
+export type TokenMapping = {
+  token: string;  // Token name (without braces)
+  name: string;   // Capture group name
+};
+
+export type TokenKey = keyof typeof Token;
+```
+
+## Examples
+
+### Basic Token Expansion
+
+```typescript
+import { expandTokens } from 'flappa-doormal';
+
+const pattern = expandTokens('{{raqms}} {{dash}} ');
+// → '[\\u0660-\\u0669]+ [-–—ـ] '
+
+const regex = new RegExp(pattern, 'u');
+regex.test('٧٥٦٣ - ')  // → true
+```
+
+### Named Captures for Metadata
+
+```typescript
+import { expandTokensWithCaptures } from 'flappa-doormal';
+
+const { pattern, captureNames } = expandTokensWithCaptures(
+  '{{raqms:num}} {{dash}} {{:title}}'
+);
+// pattern: '(?<num>[٠-٩]+) [-–—ـ] (?<title>.+)'
+// captureNames: ['num', 'title']
+
+const regex = new RegExp(pattern, 'u');
+const match = regex.exec('٧٥٦٣ - باب الإيمان');
+// match.groups.num → '٧٥٦٣'
+// match.groups.title → 'باب الإيمان'
+```
+
+### Programmatic Capture Mapping
+
+```typescript
+import { applyTokenMappings, expandTokensWithCaptures } from 'flappa-doormal';
+
+const rawTemplate = '{{raqms}} {{dash}} ';
+const withCaptures = applyTokenMappings(rawTemplate, [
+  { token: 'raqms', name: 'hadithNum' }
+]);
+// → '{{raqms:hadithNum}} {{dash}} '
+
+const { pattern } = expandTokensWithCaptures(withCaptures);
+// → '(?<hadithNum>[٠-٩]+) [-–—ـ] '
+```
+
+### Fuzzy Matching with Tokens
+
+```typescript
+import { expandTokensWithCaptures, shouldDefaultToFuzzy } from 'flappa-doormal';
+import { makeDiacriticInsensitive } from 'flappa-doormal';
+
+const template = '{{bab}}';
+
+if (shouldDefaultToFuzzy(template)) {
+  const { pattern } = expandTokensWithCaptures(
+    template,
+    makeDiacriticInsensitive
+  );
+  // → 'بَ?ا?بٌ?' (diacritic-insensitive)
+}
+```
+
+## See Also
+
+- [Token Constants](/api/tokens) - Available tokens and TOKEN_PATTERNS reference
+- [Split Rules](/api/split-rules) - Using tokens in segmentation rules
+- [Text Utils](/api/text-utils) - makeDiacriticInsensitive and other text utilities

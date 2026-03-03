@@ -1,0 +1,263 @@
+---
+title: Rule Optimization
+description: Using optimizeRules to merge and sort patterns for better performance
+---
+
+## Overview
+
+The `optimizeRules` function automatically merges compatible rules and sorts them by specificity, improving both performance and match accuracy.
+
+## Function Signature
+
+```typescript
+import { optimizeRules } from 'flappa-doormal';
+
+function optimizeRules(rules: SplitRule[]): OptimizeResult;
+
+interface OptimizeResult {
+  rules: SplitRule[];        // Optimized rules (merged and sorted)
+  mergedCount: number;       // Number of rules merged
+}
+```
+
+## What It Does
+
+### 1. Merges Compatible Rules
+
+Rules are merged when they share:
+- Same pattern type (`lineStartsWith`, `lineStartsAfter`, `lineEndsWith`)
+- Identical options (`fuzzy`, `split`, `occurrence`, `meta`, `min`, `max`, `exclude`, `pageStartGuard`)
+
+```typescript
+// Before optimization
+const rules = [
+  { lineStartsWith: ['{{kitab}}'], meta: { type: 'book' } },
+  { lineStartsWith: ['{{bab}}'], meta: { type: 'book' } }
+];
+
+const { rules: optimized, mergedCount } = optimizeRules(rules);
+// mergedCount: 1
+// optimized: [{ lineStartsWith: ['{{kitab}}', '{{bab}}'], meta: { type: 'book' } }]
+```
+
+### 2. Deduplicates Patterns
+
+Removes duplicate patterns within merged rules:
+
+```typescript
+const rules = [
+  { lineStartsWith: ['a', 'b', 'a'] },
+  { lineStartsWith: ['b', 'c'] }
+];
+
+const { rules: optimized } = optimizeRules(rules);
+// optimized[0].lineStartsWith: ['a', 'b', 'c']
+```
+
+### 3. Sorts by Specificity
+
+Longer patterns are prioritized to prevent premature matches:
+
+```typescript
+const rules = [
+  { lineStartsWith: ['##'] },
+  { lineStartsWith: ['## {{raqms:num}} {{dash}}'] }
+];
+
+const { rules: optimized } = optimizeRules(rules);
+// Order: longer pattern first
+// optimized[0].lineStartsWith: ['## {{raqms:num}} {{dash}}']
+// optimized[1].lineStartsWith: ['##']
+```
+
+## Pattern Type Behavior
+
+<Accordion title="Mergeable Patterns">
+- `lineStartsWith`
+- `lineStartsAfter`
+- `lineEndsWith`
+
+These support array patterns and can be merged when options match.
+</Accordion>
+
+<Accordion title="Non-Mergeable Patterns">
+- `template` - Each template is unique
+- `regex` - Raw regex patterns are not combined
+
+These are sorted by length but never merged.
+</Accordion>
+
+## When NOT to Merge
+
+Rules remain separate when they differ in:
+
+```typescript
+// Different meta
+{ lineStartsWith: ['a'], meta: { type: 'x' } }
+{ lineStartsWith: ['b'], meta: { type: 'y' } }
+
+// Different fuzzy settings
+{ lineStartsWith: ['a'], fuzzy: true }
+{ lineStartsWith: ['b'], fuzzy: false }
+
+// Different page constraints
+{ lineStartsWith: ['a'], min: 1 }
+{ lineStartsWith: ['b'], min: 10 }
+
+// Different split behavior
+{ lineStartsWith: ['a'], split: 'at' }
+{ lineStartsWith: ['b'], split: 'after' }
+```
+
+## Performance Impact
+
+### Before Optimization
+
+```typescript
+const rules = [
+  { lineStartsWith: ['{{kitab}}'] },
+  { lineStartsWith: ['{{bab}}'] },
+  { lineStartsWith: ['{{fasl}}'] },
+  // ... 20 similar rules
+];
+
+// Each rule creates a separate regex compilation
+// 20+ regex matches per position
+```
+
+### After Optimization
+
+```typescript
+const { rules: optimized } = optimizeRules(rules);
+// Merged into 1 rule with alternation pattern
+// Single regex match per position
+// 20x reduction in pattern matching overhead
+```
+
+## Usage Patterns
+
+### Basic Optimization
+
+```typescript
+import { optimizeRules, segmentPages } from 'flappa-doormal';
+
+const rawRules = [
+  { lineStartsWith: ['{{kitab}}'], meta: { type: 'book' } },
+  { lineStartsWith: ['{{bab}}'], meta: { type: 'book' } },
+  { lineStartsWith: ['{{fasl}}'], meta: { type: 'book' } }
+];
+
+const { rules, mergedCount } = optimizeRules(rawRules);
+console.log(`Merged ${mergedCount} rules`);
+
+const segments = segmentPages(pages, { rules });
+```
+
+### Preserve Original for Debugging
+
+```typescript
+const originalRules = [...]; // Your rules
+
+// Optimize for production
+const { rules: optimizedRules } = optimizeRules(originalRules);
+
+// Use original for debugging
+const segments = DEBUG 
+  ? segmentPages(pages, { rules: originalRules, debug: true })
+  : segmentPages(pages, { rules: optimizedRules });
+```
+
+### Conditional Optimization
+
+```typescript
+const rules = buildRulesFromUI(); // User-defined rules
+
+// Only optimize if there are many rules
+const finalRules = rules.length > 10 
+  ? optimizeRules(rules).rules 
+  : rules;
+
+const segments = segmentPages(pages, { rules: finalRules });
+```
+
+## Best Practices
+
+<Accordion title="When to Use">
+- Large rule sets (10+ rules)
+- Rules with similar options
+- Production environments
+- Performance-critical applications
+</Accordion>
+
+<Accordion title="When to Skip">
+- Small rule sets (< 5 rules)
+- Rules with unique options
+- Debugging sessions (original rules are clearer)
+- Rules that must maintain specific order for business logic
+</Accordion>
+
+<Accordion title="Common Mistakes">
+**Don't modify optimized rules directly**
+```typescript
+const { rules } = optimizeRules(originalRules);
+rules[0].meta = { ... }; // ❌ Mutates shared rule
+```
+
+**Don't assume rule count**
+```typescript
+const { rules } = optimizeRules(originalRules);
+// rules.length may be < originalRules.length
+// Use mergedCount to track optimization
+```
+
+**Don't rely on rule order for logic**
+```typescript
+// ❌ Bad: assuming rule[0] is "Chapter"
+if (segment.meta.ruleIndex === 0) { ... }
+
+// ✅ Good: check actual metadata
+if (segment.meta.type === 'chapter') { ... }
+```
+</Accordion>
+
+## Implementation Details
+
+From `src/optimization/optimize-rules.ts:47-73`:
+
+```typescript
+export const optimizeRules = (rules: SplitRule[]) => {
+    const output: SplitRule[] = [];
+    const indexByMergeKey = new Map<string, number>();
+    let mergedCount = 0;
+
+    for (const rule of rules) {
+        const key = getPatternKey(rule);
+        if (!MERGEABLE_KEYS.has(key)) {
+            output.push(rule);
+            continue;
+        }
+
+        const mergeKey = createMergeKey(rule);
+        const existingIndex = indexByMergeKey.get(mergeKey);
+
+        if (existingIndex === undefined) {
+            indexByMergeKey.set(mergeKey, output.length);
+            output.push({ ...rule, [key]: normalizePatterns(getPatternArray(rule, key)) });
+        } else {
+            const existing = output[existingIndex];
+            existing[key] = normalizePatterns([...existing[key], ...getPatternArray(rule, key)]);
+            mergedCount++;
+        }
+    }
+
+    return { 
+      mergedCount, 
+      rules: output.sort((a, b) => getSpecificityScore(b) - getSpecificityScore(a)) 
+    };
+};
+```
+
+## See Also
+
+- [Pattern Validation](/advanced/debugging) - Debug mode to inspect rule matches
+- [Performance Tips](/advanced/performance) - General performance best practices

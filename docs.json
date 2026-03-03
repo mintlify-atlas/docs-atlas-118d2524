@@ -1,122 +1,123 @@
 {
   "$schema": "https://mintlify.com/docs.json",
+  "name": "Flappa Doormal",
   "theme": "mint",
-  "name": "Mint Starter Kit",
   "colors": {
-    "primary": "#16A34A",
-    "light": "#07C983",
-    "dark": "#15803D"
+    "primary": "#10b981",
+    "light": "#34d399",
+    "dark": "#059669"
   },
-  "favicon": "/favicon.svg",
+  "navbar": {
+    "primary": {
+      "type": "github",
+      "href": "https://github.com/ragaeeb/flappa-doormal"
+    }
+  },
+  "footer": {
+    "socials": {
+      "github": "https://github.com/ragaeeb/flappa-doormal"
+    }
+  },
   "navigation": {
     "tabs": [
       {
-        "tab": "Guides",
+        "tab": "Documentation",
         "groups": [
           {
-            "group": "Getting started",
+            "group": "Get Started",
             "pages": [
-              "index",
-              "quickstart",
-              "development"
+              "introduction",
+              "installation",
+              "quickstart"
             ]
           },
           {
-            "group": "Customization",
+            "group": "Core Concepts",
             "pages": [
-              "essentials/settings",
-              "essentials/navigation"
+              "concepts/template-syntax",
+              "concepts/split-rules",
+              "concepts/tokens",
+              "concepts/fuzzy-matching",
+              "concepts/page-tracking"
             ]
           },
           {
-            "group": "Writing content",
+            "group": "Guides",
             "pages": [
-              "essentials/markdown",
-              "essentials/code",
-              "essentials/images",
-              "essentials/reusable-snippets"
+              "guides/segmenting-hadith",
+              "guides/pattern-discovery",
+              "guides/breakpoints",
+              "guides/preprocessing",
+              "guides/metadata-extraction",
+              "guides/validation"
             ]
           },
           {
-            "group": "AI tools",
+            "group": "Advanced",
             "pages": [
-              "ai-tools/cursor",
-              "ai-tools/claude-code",
-              "ai-tools/windsurf"
+              "advanced/optimization",
+              "advanced/recovery",
+              "advanced/debugging",
+              "advanced/performance"
             ]
           }
         ]
       },
       {
-        "tab": "API reference",
+        "tab": "API Reference",
         "groups": [
           {
-            "group": "API documentation",
+            "group": "Core Functions",
             "pages": [
-              "api-reference/introduction"
+              "api/segment-pages",
+              "api/validate-segments"
             ]
           },
           {
-            "group": "Endpoint examples",
+            "group": "Pattern Discovery",
             "pages": [
-              "api-reference/endpoint/get",
-              "api-reference/endpoint/create",
-              "api-reference/endpoint/delete",
-              "api-reference/endpoint/webhook"
+              "api/analyze-line-starts",
+              "api/analyze-sequences",
+              "api/detect-patterns"
+            ]
+          },
+          {
+            "group": "Rule Management",
+            "pages": [
+              "api/optimize-rules",
+              "api/validate-rules"
+            ]
+          },
+          {
+            "group": "Token System",
+            "pages": [
+              "api/tokens",
+              "api/token-utilities"
+            ]
+          },
+          {
+            "group": "Preprocessing",
+            "pages": [
+              "api/preprocess-transforms"
+            ]
+          },
+          {
+            "group": "Recovery",
+            "pages": [
+              "api/recovery-utilities"
+            ]
+          },
+          {
+            "group": "Types",
+            "pages": [
+              "api/types/split-rule",
+              "api/types/segmentation-options",
+              "api/types/breakpoint",
+              "api/types/segment"
             ]
           }
         ]
       }
-    ],
-    "global": {
-      "anchors": [
-        {
-          "anchor": "Documentation",
-          "href": "https://mintlify.com/docs",
-          "icon": "book-open-cover"
-        },
-        {
-          "anchor": "Blog",
-          "href": "https://mintlify.com/blog",
-          "icon": "newspaper"
-        }
-      ]
-    }
-  },
-  "logo": {
-    "light": "/logo/light.svg",
-    "dark": "/logo/dark.svg"
-  },
-  "navbar": {
-    "links": [
-      {
-        "label": "Support",
-        "href": "mailto:hi@mintlify.com"
-      }
-    ],
-    "primary": {
-      "type": "button",
-      "label": "Dashboard",
-      "href": "https://dashboard.mintlify.com"
-    }
-  },
-  "contextual": {
-    "options": [
-     "copy",
-     "view",
-     "chatgpt",
-     "claude",
-     "perplexity",
-     "mcp",
-     "cursor",
-     "vscode"
-   ]
-  },
-  "footer": {
-    "socials": {
-      "x": "https://x.com/mintlify",
-      "github": "https://github.com/mintlify",
-      "linkedin": "https://linkedin.com/company/mintlify"
-    }
+    ]
   }
 }

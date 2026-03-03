@@ -1,0 +1,300 @@
+---
+title: Fuzzy Matching
+description: Understand diacritic-insensitive matching for Arabic text
+---
+
+## Overview
+
+Fuzzy matching allows patterns to match Arabic text regardless of diacritics (harakat/tashkeel) and character equivalences. This is essential for Arabic text segmentation because:
+
+- Source texts vary in diacritization: `حَدَّثَنَا` vs `حدثنا`
+- Character forms differ: ا/آ/أ/إ, ة/ه, ى/ي
+- OCR artifacts introduce inconsistencies
+
+## Enabling Fuzzy Matching
+
+Set `fuzzy: true` on a split rule:
+
+```typescript
+const rules = [{
+  fuzzy: true,
+  lineStartsAfter: ['{{kitab:book}} '],
+  split: 'at'
+}];
+
+// Matches both:
+// - 'كِتَابُ الصلاة' (with diacritics)
+// - 'كتاب الصيام' (without diacritics)
+```
+
+## What Fuzzy Matches
+
+### Diacritics (Harakat/Tashkeel)
+
+Fuzzy matching ignores all Arabic diacritical marks:
+
+- Fatha (فَتْحَة): `َ` (U+064E)
+- Damma (ضَمَّة): `ُ` (U+064F)
+- Kasra (كَسْرَة): `ِ` (U+0650)
+- Sukun (سُكُون): `ْ` (U+0652)
+- Shadda (شَدَّة): `ّ` (U+0651)
+- Tanween: `ً` `ٌ` `ٍ`
+- And more...
+
+```typescript
+// Pattern: 'حدثنا'
+// Matches: 'حَدَّثَنَا', 'حدثنا', 'حَدْثَنَا', etc.
+{ lineStartsWith: ['{{naql}}'], fuzzy: true }
+```
+
+### Character Equivalences
+
+Fuzzy matching treats these character groups as equivalent:
+
+| Base | Equivalents | Unicode |
+|------|-------------|----------|
+| ا | آ أ إ ا | U+0627, U+0622, U+0623, U+0625 |
+| ة | ه ة | U+0629, U+0647 |
+| ى | ي ى | U+0649, U+064A |
+
+```typescript
+// Pattern: 'باب'
+// Matches: 'بَابُ', 'بَاب', 'بآب', etc.
+{ lineStartsWith: ['{{bab}}'], fuzzy: true }
+```
+
+## Pattern Type Support
+
+| Pattern Type | Fuzzy Support | Notes |
+|--------------|---------------|-------|
+| `lineStartsWith` | ✅ Yes | Auto-applied |
+| `lineStartsAfter` | ✅ Yes | Auto-applied |
+| `lineEndsWith` | ✅ Yes | Auto-applied |
+| `template` | ❌ No | Apply manually |
+| `regex` | ❌ No | Apply manually |
+
+<Warning>
+`fuzzy` only applies to `lineStartsWith`, `lineEndsWith`, and `lineStartsAfter` patterns. For `template` or `regex`, apply fuzzy manually using `makeDiacriticInsensitive()`.
+</Warning>
+
+## Auto-Fuzzy Tokens
+
+Some tokens automatically enable fuzzy matching unless `fuzzy: false` is explicitly set:
+
+- `{{bab}}` - Chapter marker
+- `{{basmalah}}` - بسم الله
+- `{{fasl}}` - Section marker
+- `{{kitab}}` - Book marker
+- `{{naql}}` - Narrator phrases
+
+```typescript
+// These are equivalent:
+{ lineStartsWith: ['{{bab}}'] }
+{ lineStartsWith: ['{{bab}}'], fuzzy: true }
+
+// To disable auto-fuzzy:
+{ lineStartsWith: ['{{bab}}'], fuzzy: false }
+```
+
+## How Fuzzy Transform Works
+
+### Token-Level Application
+
+Fuzzy transforms are applied to raw token patterns and plain text **before** they're wrapped in regex groups.
+
+```typescript
+// WRONG: makeDiacriticInsensitive("(?<name>حدثنا)")  // Breaks ( ? < > )
+// RIGHT: "(?<name>" + makeDiacriticInsensitive("حدثنا") + ")"
+```
+
+### Alternation Handling
+
+Tokens with alternations (like `{{naql}}: 'حدثنا|أخبرنا'`) are fuzzy-transformed per alternative:
+
+```typescript
+// Token pattern: 'حدثنا|أخبرنا'
+// Fuzzy transform:
+// 1. Split at '|'
+// 2. Apply fuzzy to each: makeDiacriticInsensitive('حدثنا')
+// 3. Rejoin: 'fuzzy(حدثنا)|fuzzy(أخبرنا)'
+```
+
+<Note>
+Applying fuzzy globally would corrupt regex metacharacters like `(`, `)`, `|`, `?`.
+</Note>
+
+## Manual Fuzzy Transform
+
+For `template` or `regex` patterns, use `makeDiacriticInsensitive()` from `textUtils`:
+
+```typescript
+import { makeDiacriticInsensitive } from 'flappa-doormal/utils/textUtils';
+
+// Manual fuzzy for template patterns
+const fuzzyPattern = makeDiacriticInsensitive('حدثنا');
+{ template: `^${fuzzyPattern}` }
+
+// Manual fuzzy for regex patterns
+const fuzzyRegex = makeDiacriticInsensitive('كتاب');
+{ regex: `^${fuzzyRegex}\\s+` }
+```
+
+## Examples
+
+### Hadith Transmission Phrases
+
+```typescript
+const segments = segmentPages(pages, {
+  rules: [{
+    fuzzy: true,
+    lineStartsWith: ['{{naql:phrase}}'],
+    split: 'at'
+  }]
+});
+
+// Matches (regardless of diacritics):
+// - حَدَّثَنَا
+// - أَخْبَرَنَا
+// - حدثنا
+// - أخبرنا
+// - حَدْثَنَا
+```
+
+### Chapter Headings
+
+```typescript
+const segments = segmentPages(pages, {
+  rules: [{
+    fuzzy: true,
+    lineStartsAfter: ['{{kitab:book}} '],
+    split: 'at',
+    meta: { type: 'chapter' }
+  }]
+});
+
+// Matches:
+// - كِتَابُ الصلاة
+// - كتاب الصيام
+// - كِتَاب الزكاة
+```
+
+### Avoiding False Positives
+
+Use `fuzzy: false` when exact matching is required:
+
+```typescript
+// Exact match for numbered entries
+{
+  lineStartsAfter: ['{{raqms:num}} {{dash}} '],
+  fuzzy: false  // Numbers should match exactly
+}
+
+// Fuzzy match for Arabic headers
+{
+  lineStartsWith: ['{{bab}}'],
+  fuzzy: true  // Headers vary in diacritics
+}
+```
+
+## Page-Start Guard with Fuzzy
+
+Combine fuzzy matching with `pageStartGuard` to avoid page-wrap false positives:
+
+```typescript
+{
+  fuzzy: true,
+  lineStartsWith: ['{{naql}}'],
+  split: 'at',
+  pageStartGuard: '{{tarqim}}'  // Only match if prev page ends with punctuation
+}
+
+// This prevents matching 'حدثنا' at a new page start
+// if the previous page didn't end with punctuation
+// (likely a page-wrap continuation, not a new segment)
+```
+
+## Performance Considerations
+
+### Fast Fuzzy Prefix Matching
+
+For frequent line-start rules in large books (1000+ pages), flappa-doormal uses a fast-path algorithm:
+
+```typescript
+// src/segmentation/fast-fuzzy-prefix.ts
+// Performs diacritic-insensitive matching without expensive regex alternations
+```
+
+This optimization is automatic and transparent - you don't need to configure anything.
+
+### Specificity Matters
+
+Put specific fuzzy patterns before generic ones:
+
+```typescript
+// ✅ Good: Specific before generic
+[
+  { lineStartsWith: ['{{kitab}}'], fuzzy: true, meta: { type: 'book' } },
+  { lineStartsWith: ['{{bab}}'], fuzzy: true, meta: { type: 'chapter' } },
+  { lineStartsWith: ['{{naql}}'], fuzzy: true, meta: { type: 'hadith' } }
+]
+
+// ❌ Bad: Generic patterns can swallow specific matches
+[
+  { lineStartsWith: ['{{naql}}'], fuzzy: true },  // Too broad
+  { lineStartsWith: ['{{kitab}}'], fuzzy: true }  // May never match
+]
+```
+
+## Debugging Fuzzy Matches
+
+Enable debug mode to see which patterns matched:
+
+```typescript
+const segments = segmentPages(pages, {
+  rules: [{
+    fuzzy: true,
+    lineStartsWith: ['{{naql}}'],
+    split: 'at'
+  }],
+  debug: true
+});
+
+// segments[0].meta._flappa.rule.word shows which pattern matched
+// segments[0].meta._flappa.rule.patternType shows 'lineStartsWith'
+```
+
+## Common Patterns
+
+### Book/Chapter Hierarchy
+
+```typescript
+const rules = [
+  { fuzzy: true, lineStartsWith: ['{{basmalah}}'], meta: { type: 'document_start' } },
+  { fuzzy: true, lineStartsWith: ['{{kitab}}'], meta: { type: 'book' } },
+  { fuzzy: true, lineStartsWith: ['{{bab}}'], meta: { type: 'chapter' } },
+  { fuzzy: true, lineStartsWith: ['{{fasl}}'], meta: { type: 'section' } }
+];
+```
+
+### Narrator Chains
+
+```typescript
+const rules = [{
+  fuzzy: true,
+  lineStartsWith: ['{{naql}}'],
+  split: 'at',
+  pageStartGuard: '{{tarqim}}',  // Avoid page-wrap false positives
+  meta: { type: 'narration' }
+}];
+```
+
+### Mixed Exact and Fuzzy
+
+```typescript
+const rules = [
+  // Exact match for numbered entries
+  { lineStartsAfter: ['{{raqms:num}} {{dash}} '], fuzzy: false, meta: { type: 'entry' } },
+  // Fuzzy match for Arabic headers
+  { lineStartsWith: ['{{bab}}'], fuzzy: true, meta: { type: 'chapter' } }
+];
+```

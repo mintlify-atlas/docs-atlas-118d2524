@@ -1,0 +1,406 @@
+---
+title: Page Tracking
+description: Understand how flappa-doormal tracks page attribution with from/to fields
+---
+
+## Overview
+
+flappa-doormal tracks which page(s) each segment comes from using `from` and `to` fields. This is essential for:
+
+- Citation references (volume/page numbers)
+- Cross-referencing original sources
+- Multi-page span detection
+- Debugging segmentation issues
+
+## Segment Structure
+
+```typescript
+export type Segment = {
+  /** The segment content (trimmed) */
+  content: string;
+  
+  /** Page ID where the segment starts */
+  from: number;
+  
+  /** Page ID where the segment ends (if spans multiple pages) */
+  to?: number;
+  
+  /** Extracted metadata and debug info */
+  meta?: Record<string, unknown>;
+};
+```
+
+## Single-Page Segments
+
+When a segment fits entirely on one page:
+
+```typescript
+const pages = [
+  { id: 1, content: '٦٦٩٦ - حَدَّثَنَا أَبُو بَكْرٍ...' },
+  { id: 2, content: '٦٦٩٧ - أَخْبَرَنَا عُمَرُ...' }
+];
+
+const segments = segmentPages(pages, {
+  rules: [{
+    lineStartsAfter: ['{{raqms:num}} {{dash}} ']
+  }]
+});
+
+// segments[0]:
+// {
+//   content: 'حَدَّثَنَا أَبُو بَكْرٍ...',
+//   from: 1,
+//   to: undefined,  // Single page, so no 'to' field
+//   meta: { num: '٦٦٩٦' }
+// }
+```
+
+<Note>
+If `to` is undefined, the segment is contained entirely on the `from` page.
+</Note>
+
+## Multi-Page Segments
+
+When a segment spans multiple pages, the `to` field indicates the last page:
+
+```typescript
+const pages = [
+  { id: 1, content: 'باب الإيمان\nالإيمان قول وعمل...' },
+  { id: 2, content: '...ويزيد وينقص...' },
+  { id: 3, content: '...كما قال النبي صلى الله عليه وسلم.' },
+  { id: 4, content: 'باب الصلاة\n...' }
+];
+
+const segments = segmentPages(pages, {
+  rules: [{
+    lineStartsWith: ['{{bab}}'],
+    fuzzy: true
+  }]
+});
+
+// segments[0]:
+// {
+//   content: 'باب الإيمان\nالإيمان قول وعمل...ويزيد وينقص...كما قال النبي صلى الله عليه وسلم.',
+//   from: 1,
+//   to: 3,  // Spans pages 1-3
+//   meta: {}
+// }
+
+// segments[1]:
+// {
+//   content: 'باب الصلاة\n...',
+//   from: 4,
+//   to: undefined,  // Only on page 4
+//   meta: {}
+// }
+```
+
+## Page Joining
+
+Content from multiple pages is joined using the `pageJoiner` option:
+
+```typescript
+// Default: space joiner
+segmentPages(pages, { 
+  pageJoiner: 'space',
+  rules: [...] 
+});
+// Result: "...end of page 1. Start of page 2..."
+
+// Alternative: newline joiner
+segmentPages(pages, { 
+  pageJoiner: 'newline',
+  rules: [...] 
+});
+// Result: "...end of page 1.\nStart of page 2..."
+```
+
+<Note>
+Matching always happens on pages concatenated with `\n` separators, regardless of `pageJoiner`. The `pageJoiner` option only affects output segment content.
+</Note>
+
+## Page Attribution Algorithm
+
+### Boundary Position Map
+
+For large segments (1000+ pages), flappa-doormal builds a position map of page boundaries:
+
+```typescript
+// Built once per segment for O(log n) lookups
+const boundaryPositions = buildBoundaryPositions(pages, joiner);
+// → [0, 523, 1047, 1589, ...]  (cumulative byte offsets)
+
+// Binary search to find page for a given position
+const pageId = findPageIndexForPosition(cursorPos, boundaryPositions, fromIdx);
+```
+
+### Content-Based Detection
+
+For smaller segments, flappa-doormal uses prefix matching:
+
+```typescript
+// Try progressively shorter prefixes to detect page transitions
+const prefixes = [80, 60, 40, 30, 20, 15, 12, 10, 8, 6];
+
+for (const len of prefixes) {
+  const prefix = pageContent.slice(0, len);
+  const match = segmentContent.indexOf(prefix);
+  
+  if (match > 0) {  // Note: > 0, not >= 0
+    // Found page transition
+    return pageId;
+  }
+}
+```
+
+<Note>
+The check uses `indexOf(...) > 0` (not `>= 0`) to avoid false positives when a page prefix appears at position 0 (which indicates the segment **starts** with that page, not **ends** on it).
+</Note>
+
+### Deviation Threshold
+
+When prefix matching, flappa-doormal enforces a strict deviation threshold:
+
+```typescript
+const MAX_DEVIATION = 2000;  // characters
+
+// Only accept prefix matches within this threshold
+if (Math.abs(expectedBoundary - actualMatch) <= MAX_DEVIATION) {
+  return pageId;
+}
+```
+
+This prevents false positives when:
+- Pages have identical prefixes
+- Content is duplicated within pages
+- OCR artifacts create overlapping text
+
+## maxPages Constraint
+
+Limit how many pages a segment can span:
+
+```typescript
+segmentPages(pages, {
+  rules: [...],
+  maxPages: 2  // Each segment spans at most 2 pages
+});
+```
+
+The `maxPages` constraint is enforced as an **ID span invariant**:
+
+```typescript
+// For single-page segments:
+from === pageId  // to is undefined
+
+// For multi-page segments:
+(to ?? from) - from <= maxPages
+```
+
+### How maxPages Works
+
+1. Structural rules run first, creating initial segments
+2. Breakpoints then process any segment exceeding `maxPages`
+3. The segment is split at the "best" breakpoint match within the page window
+
+```typescript
+segmentPages(pages, {
+  rules: [
+    { lineStartsWith: ['{{bab}}'], fuzzy: true }
+  ],
+  maxPages: 1,  // Force single-page segments
+  breakpoints: [
+    '{{tarqim}}',  // Try punctuation first
+    '{{newline}}', // Then try newlines
+    ''             // Finally, fall back to page boundary
+  ]
+});
+```
+
+## maxPages=0 Special Case
+
+Setting `maxPages: 0` creates a **hard page isolation** guarantee:
+
+```typescript
+segmentPages(pages, {
+  rules: [...],
+  maxPages: 0  // Each segment MUST fit on a single page
+});
+```
+
+This mode:
+- Never allows segments to span multiple pages
+- Clamps breakpoint windows to the current page boundary
+- Uses position-based page detection (not content-based heuristics)
+- Useful for metadata extraction from pre-split records
+
+### Example: Metadata Extraction (1:1 Mapping)
+
+```typescript
+const excerpts = [
+  { nass: '٧٠١٦ - ١ - ١ - فَقَصَّتْهَا حَفْصَةُ', id: 1 },
+  { nass: '٧٠١٧ (أ) - بَابُ الْقَيْدِ', id: 2 }
+];
+
+const pages = excerpts.map(e => ({ content: e.nass, id: e.id }));
+
+const result = segmentPages(pages, {
+  maxPages: 0,  // Guarantees each page stays isolated
+  rules: [
+    { lineStartsAfter: ['{{raqms:num}} {{dash}} {{raqms:num2}} {{dash}} {{raqms:num3}} '] },
+    { lineStartsAfter: ['{{raqms:num}} ({{harf:indicator}}) {{dash}} '] }
+  ]
+});
+
+// result[0]: { content: 'فَقَصَّتْهَا حَفْصَةُ', from: 1, meta: { num: '٧٠١٦', num2: '١', num3: '١' } }
+// result[1]: { content: 'بَابُ الْقَيْدِ', from: 2, meta: { num: '٧٠١٧', indicator: 'أ' } }
+```
+
+## Debugging Page Attribution
+
+Enable debug mode to see page attribution details:
+
+```typescript
+const segments = segmentPages(pages, {
+  rules: [...],
+  debug: true,
+  logger: {
+    debug: (msg, data) => console.log(`[DEBUG] ${msg}`, data)
+  }
+});
+
+// Key logs:
+// - "boundaryPositions built" - shows page boundary byte offsets
+// - "iteration=N" - shows currentFromIdx, cursorPos, windowEndPosition per loop
+// - "Complete" - final segment count
+```
+
+### Debug Metadata
+
+With `debug: true`, segments include `_flappa` metadata:
+
+```typescript
+segments[0].meta._flappa = {
+  rule: {
+    index: 0,
+    patternType: 'lineStartsWith',
+    wordIndex: 2,
+    word: '{{naql}}'
+  }
+};
+```
+
+## Validation
+
+Use `validateSegments()` to check page attribution:
+
+```typescript
+import { validateSegments } from 'flappa-doormal';
+
+const report = validateSegments(pages, options, segments);
+
+if (!report.ok) {
+  console.log(report.summary);
+  // {
+  //   errors: 2,
+  //   warnings: 0,
+  //   issues: [
+  //     {
+  //       type: 'page_attribution_mismatch',
+  //       severity: 'error',
+  //       segmentIndex: 5,
+  //       expected: { from: 10 },
+  //       actual: { from: 9 },
+  //       evidence: 'Content found in page 10, but segment.from=9.'
+  //     }
+  //   ]
+  // }
+}
+```
+
+## Common Issues
+
+### Overlapping Content
+
+When pages have identical prefixes:
+
+```typescript
+const pages = [
+  { id: 1, content: 'حدثنا أحمد...' },
+  { id: 2, content: 'حدثنا أحمد...' }  // Same prefix
+];
+
+// Solution: Use position-based detection or unique markers
+```
+
+### Page Gaps
+
+When page IDs are not consecutive:
+
+```typescript
+const pages = [
+  { id: 1, content: '...' },
+  { id: 5, content: '...' },  // Gap: 2, 3, 4 missing
+  { id: 10, content: '...' }
+];
+
+// maxPages is enforced as ID span:
+// (to ?? from) - from <= maxPages
+// So maxPages=2 with a segment from 1 to 5 would be a violation (span of 4)
+```
+
+### Fast Path Threshold
+
+For large books (1000+ pages), the library switches to fast-path mode:
+
+```typescript
+const FAST_PATH_THRESHOLD = 1000;
+
+// Below threshold: accurate string-search boundary detection
+// Above threshold: cumulative-offset-based slicing
+```
+
+<Warning>
+Several breakpoint bugs only reproduce at or above the fast-path threshold. Always test both sides when working with large books.
+</Warning>
+
+## Examples
+
+### Citation References
+
+```typescript
+function formatCitation(segment: Segment): string {
+  if (segment.to !== undefined) {
+    return `pp. ${segment.from}-${segment.to}`;
+  }
+  return `p. ${segment.from}`;
+}
+
+// Usage:
+formatCitation({ from: 5, to: 7, content: '...' })  // → "pp. 5-7"
+formatCitation({ from: 10, content: '...' })        // → "p. 10"
+```
+
+### Multi-Page Span Detection
+
+```typescript
+function isMultiPage(segment: Segment): boolean {
+  return segment.to !== undefined && segment.to > segment.from;
+}
+
+// Usage:
+const longSegments = segments.filter(isMultiPage);
+```
+
+### Page Range Filtering
+
+```typescript
+function filterByPageRange(segments: Segment[], min: number, max: number): Segment[] {
+  return segments.filter(s => {
+    const end = s.to ?? s.from;
+    return s.from >= min && end <= max;
+  });
+}
+
+// Usage:
+const chapter1 = filterByPageRange(segments, 1, 50);
+```

@@ -1,0 +1,424 @@
+---
+title: Breakpoints for Segment Size Control
+description: Use breakpoints to split oversized segments at natural boundaries like punctuation and line breaks
+---
+
+## Overview
+
+Breakpoints provide post-processing segment size control. They split segments that exceed `maxPages` or `maxContentLength` limits while respecting natural text boundaries.
+
+<Note>
+**Key Concept**: Structural rules run first to identify logical segments (hadiths, chapters). Breakpoints then split only the segments that are too large.
+</Note>
+
+## When to Use Breakpoints
+
+Use breakpoints when:
+- Hadiths or chapters span many pages
+- You need consistent segment sizes for UI display
+- You want to enforce character limits without breaking mid-sentence
+- You're processing large books with variable-length entries
+
+## Basic Usage
+
+```typescript
+import { segmentPages } from 'flappa-doormal';
+
+const segments = segmentPages(pages, {
+  rules: [{
+    lineStartsAfter: ['{{numbered}}'],
+    split: 'at'
+  }],
+  maxPages: 2,
+  breakpoints: [
+    '{{tarqim}}', // Try punctuation first
+    '\\n',        // Then line breaks
+    ''            // Fallback: page boundary
+  ],
+  prefer: 'longer'
+});
+```
+
+<Steps>
+  <Step title="Rules Create Initial Segments">
+    Structural rules identify hadith/chapter boundaries.
+  </Step>
+  <Step title="Check Size Constraints">
+    Only segments exceeding `maxPages` or `maxContentLength` are processed.
+  </Step>
+  <Step title="Try Breakpoints in Order">
+    The first matching pattern wins. Empty string `''` always matches.
+  </Step>
+</Steps>
+
+## Page-Based Limits
+
+Control how many pages a segment can span:
+
+```typescript
+const segments = segmentPages(pages, {
+  rules: [...],
+  maxPages: 2,
+  breakpoints: ['{{tarqim}}', '\\n', ''],
+  prefer: 'longer'
+});
+```
+
+<Warning>
+`maxPages: 0` is a special case meaning "do NOT merge pages". Each page becomes a separate segment, even if no structural rules match.
+</Warning>
+
+## Character-Based Limits
+
+Split segments exceeding a character count:
+
+```typescript
+const segments = segmentPages(pages, {
+  rules: [...],
+  maxContentLength: 5000,
+  breakpoints: ['{{tarqim}}', ''],
+  prefer: 'longer'
+});
+```
+
+### Safety Features
+
+The library implements safety-hardened splitting for `maxContentLength`:
+
+<AccordionGroup>
+  <Accordion title="Safe Fallback (Linguistic)">
+    If no breakpoint pattern matches, the library searches backward up to 100 characters for whitespace or punctuation (`[\s\n.,;!?؛،۔]`) to avoid chopping words.
+  </Accordion>
+  <Accordion title="Unicode Safety">
+    Automatically prevents splitting inside:
+    - Surrogate pairs (emoji, rare characters)
+    - Combining marks (Arabic diacritics)
+    - ZWJ/ZWNJ sequences
+    - Variation selectors
+  </Accordion>
+  <Accordion title="Minimum Length">
+    `maxContentLength` must be at least 50 characters.
+  </Accordion>
+</AccordionGroup>
+
+## Breakpoint Patterns
+
+### Simple String Patterns
+
+Backward-compatible format:
+
+```typescript
+breakpoints: [
+  '{{tarqim}}',  // Punctuation
+  '\\n',         // Newlines
+  'ولهذا',       // Specific word
+  ''             // Page boundary
+]
+```
+
+### Object Patterns with Constraints
+
+Limit breakpoints to specific page ranges:
+
+```typescript
+breakpoints: [
+  { pattern: '{{tarqim}}', min: 10 },  // Only from page 10+
+  { pattern: '\\n', max: 100 },        // Only up to page 100
+  ''                                   // Fallback for all pages
+]
+```
+
+### Word-Based Breakpoints
+
+The `words` field simplifies breaking on multiple words:
+
+```typescript
+breakpoints: [
+  { words: ['فهذا', 'ثم', 'أقول'] }
+]
+
+// Equivalent to:
+// { regex: '\\s+(?:فهذا|ثم|أقول)', split: 'at' }
+```
+
+Features:
+- Automatic `\s+` prefix for whole-word matching
+- Defaults to `split: 'at'`
+- Metacharacters auto-escaped
+- Tokens supported
+- Sorted by length (longest first)
+
+<Warning>
+The `words` field matches text **starting with** the word, not complete words only.
+
+```typescript
+// ❌ Matches 'ثم' anywhere, including inside 'ثمامة'
+{ words: ['ثم'] }
+
+// ✅ Matches only standalone word followed by space
+{ words: ['ثم '] }
+```
+</Warning>
+
+## Split Behavior
+
+<Note>
+**Important**: Breakpoints default to `split: 'after'`, while rules default to `split: 'at'`.
+</Note>
+
+<Tabs>
+  <Tab title="split: 'after' (default)">
+    Match is included in the **previous** segment:
+
+    ```typescript
+    {
+      breakpoints: [
+        { pattern: '{{tarqim}}' } // or: split: 'after'
+      ]
+    }
+
+    // Content: "النص الأول. النص الثاني"
+    // Segment 1: "النص الأول."  (ends WITH match)
+    // Segment 2: "النص الثاني"   (starts AFTER match)
+    ```
+  </Tab>
+  <Tab title="split: 'at'">
+    Match starts the **next** segment:
+
+    ```typescript
+    {
+      breakpoints: [
+        { pattern: 'ولهذا', split: 'at' }
+      ]
+    }
+
+    // Content: "النص الأول ولهذا النص الثاني"
+    // Segment 1: "النص الأول"         (ends BEFORE match)
+    // Segment 2: "ولهذا النص الثاني"  (starts WITH match)
+    ```
+  </Tab>
+</Tabs>
+
+<Note>
+For empty pattern `''` (page boundary), `split` is ignored since there's no matched text to include/exclude.
+</Note>
+
+## Pattern vs Regex Field
+
+<Tabs>
+  <Tab title="pattern">
+    Use for simple patterns with token support:
+
+    ```typescript
+    { pattern: '(a)', split: 'after' }   // Matches literal "(a)"
+    { pattern: '{{tarqim}}' }            // Token expansion
+    ```
+
+    - Auto-escapes `()[]` outside tokens
+    - Best for simple patterns
+  </Tab>
+  <Tab title="regex">
+    Use for complex patterns with groups:
+
+    ```typescript
+    { regex: '\\s+(?:ولهذا|وكذلك)', split: 'at' }  // Non-capturing group
+    { regex: '{{tarqim}}\\s*' }                    // Tokens work here too
+    ```
+
+    - No bracket escaping
+    - Supports lookahead, groups, etc.
+  </Tab>
+</Tabs>
+
+## Preference Strategy
+
+<Tabs>
+  <Tab title="prefer: 'longer' (default)">
+    Finds the **last** match in the window (greedy):
+
+    ```typescript
+    {
+      maxPages: 2,
+      breakpoints: ['{{tarqim}}'],
+      prefer: 'longer'
+    }
+
+    // Result: Segments stay close to the max limit
+    ```
+  </Tab>
+  <Tab title="prefer: 'shorter'">
+    Finds the **first** match in the window (conservative):
+
+    ```typescript
+    {
+      maxPages: 2,
+      breakpoints: ['{{tarqim}}'],
+      prefer: 'shorter'
+    }
+
+    // Result: Segments split as early as possible
+    ```
+  </Tab>
+</Tabs>
+
+## Common Patterns
+
+### Arabic Punctuation
+
+```typescript
+breakpoints: ['{{tarqim}}']
+// Matches: . ! ? ؟ ؛
+```
+
+<Note>
+No need for `\s*` after punctuation - segments are trimmed automatically.
+</Note>
+
+### Line Breaks
+
+```typescript
+breakpoints: ['{{newline}}']
+// or
+breakpoints: ['\\n']
+```
+
+### Connecting Words
+
+```typescript
+breakpoints: [
+  { regex: '\\s+(?:ولهذا|وكذلك|فلذلك)', split: 'at' }
+]
+```
+
+<Warning>
+Always use `\s+` prefix for Arabic word patterns. JavaScript's `\b` word boundary does NOT work with Arabic text.
+</Warning>
+
+### Page Boundary Fallback
+
+```typescript
+breakpoints: [
+  '{{tarqim}}',  // Try punctuation
+  '\\n',         // Try line breaks
+  ''             // Always succeeds (page boundary)
+]
+```
+
+## Combining Constraints
+
+Use both `maxPages` and `maxContentLength` together:
+
+```typescript
+const segments = segmentPages(pages, {
+  rules: [...],
+  maxPages: 2,
+  maxContentLength: 3000,
+  breakpoints: ['{{tarqim}}', '\\n', '']
+});
+
+// Segments will not exceed EITHER limit
+```
+
+## Recursive Splitting
+
+If a split result still exceeds limits, breakpoints run again:
+
+```typescript
+// Original segment: 5 pages
+// maxPages: 2
+// First split → 3 pages + 2 pages
+// Second split → 2 pages + 1 page + 2 pages
+```
+
+## Edge Cases
+
+<AccordionGroup>
+  <Accordion title="Mid-Word Matching">
+    Breakpoint patterns match **substrings**, not whole words:
+
+    ```typescript
+    // ❌ Matches inside "مَولهذا", causing mid-word split
+    { pattern: 'ولهذا', split: 'at' }
+
+    // ✅ Require preceding whitespace
+    { pattern: '\\s+ولهذا', split: 'at' }
+    ```
+  </Accordion>
+  <Accordion title="Empty Pattern Semantics">
+    Empty string `''` behavior depends on the active limit:
+
+    - **maxPages-driven**: Break at next page boundary
+    - **maxContentLength-driven**: Safe break near character limit
+  </Accordion>
+  <Accordion title="Zero-Length Matches">
+    Lookahead patterns like `(?=X)` are not supported (cause infinite loops). Use `{ pattern: 'X', split: 'at' }` instead.
+  </Accordion>
+  <Accordion title="Position 0 Protection">
+    Matches at position 0 are skipped for `split: 'at'` to prevent empty first segments.
+  </Accordion>
+</AccordionGroup>
+
+## Debugging Breakpoints
+
+Enable debug mode to see which breakpoint triggered each split:
+
+```typescript
+const segments = segmentPages(pages, {
+  rules: [...],
+  maxPages: 2,
+  breakpoints: ['{{tarqim}}', '\\n', ''],
+  debug: true
+});
+
+// Check segment metadata
+segments.forEach(seg => {
+  if (seg.meta?._flappa?.breakpoint) {
+    console.log('Breakpoint split:', seg.meta._flappa.breakpoint);
+    // { index: 0, pattern: '{{tarqim}}', kind: 'pattern' }
+  }
+});
+```
+
+## Performance Tips
+
+<AccordionGroup>
+  <Accordion title="Order Patterns by Likelihood">
+    Put the most likely patterns first:
+
+    ```typescript
+    // ✅ Good: most hadiths end with punctuation
+    breakpoints: ['{{tarqim}}', '\\n', '']
+
+    // ❌ Bad: rarely matches, slows down processing
+    breakpoints: ['rare-word', '{{tarqim}}', '']
+    ```
+  </Accordion>
+  <Accordion title="Avoid Complex Regex">
+    Simple patterns are faster:
+
+    ```typescript
+    // ✅ Fast
+    { pattern: '{{tarqim}}' }
+
+    // ⚠️ Slower (but sometimes necessary)
+    { regex: '(?:word1|word2|word3|...100 words...)' }
+    ```
+  </Accordion>
+  <Accordion title="ReDoS Warning">
+    Do NOT accept untrusted breakpoint patterns from end users. Some regex patterns can cause catastrophic backtracking.
+  </Accordion>
+</AccordionGroup>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Segmenting Hadith" icon="book" href="/guides/segmenting-hadith">
+    Apply breakpoints to hadith collections
+  </Card>
+  <Card title="Preprocessing" icon="wand-magic-sparkles" href="/guides/preprocessing">
+    Clean text before applying breakpoints
+  </Card>
+  <Card title="Validation" icon="check" href="/guides/validation">
+    Validate that breakpoints produce correct output
+  </Card>
+</CardGroup>

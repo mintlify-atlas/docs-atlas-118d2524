@@ -1,0 +1,360 @@
+---
+title: Debug Mode
+description: Using debug metadata to trace rule matches and split decisions
+---
+
+## Overview
+
+Debug mode attaches provenance metadata to each segment, showing which rule, breakpoint, or safety mechanism created the split. This is invaluable for understanding unexpected segmentation behavior.
+
+## Enabling Debug Mode
+
+```typescript
+const segments = segmentPages(pages, {
+  rules: [...],
+  debug: true  // Adds _flappa metadata to segments
+});
+```
+
+## Metadata Structure
+
+When `debug: true`, each segment's `meta` object contains a `_flappa` field:
+
+```typescript
+interface Segment {
+  content: string;
+  from: number;
+  to?: number;
+  meta?: {
+    _flappa?: {
+      // For rule-based splits
+      rule?: {
+        index: number;        // Index in rules array
+        patternType: string;  // 'lineStartsWith', 'regex', etc.
+        wordIndex?: number;   // Index of matched pattern
+        word?: string;        // The actual pattern that matched
+      };
+      
+      // For breakpoint splits
+      breakpoint?: {
+        index: number;       // Index in breakpoints array
+        kind: string;        // 'pattern', 'regex', 'pageBoundary'
+        pattern?: string;    // The pattern that matched
+        wordIndex?: number;  // For words-based breakpoints
+        word?: string;       // The specific word that matched
+      };
+      
+      // For maxContentLength safety splits
+      contentLengthSplit?: {
+        maxContentLength: number;
+        actualLength: number;
+        splitReason: 'whitespace' | 'unicode_boundary' | 'grapheme_cluster';
+      };
+    };
+  };
+}
+```
+
+## Debug Helpers
+
+### getDebugReason()
+
+Extract human-readable split reason:
+
+```typescript
+import { getDebugReason } from 'flappa-doormal';
+
+const segment = segments[0];
+const reason = getDebugReason(segment.meta);
+console.log(reason);
+// "Rule #0 (lineStartsWith) [idx:0] (Matched: '{{kitab}}')"
+```
+
+### Concise Format
+
+```typescript
+const reason = getDebugReason(segment.meta, { concise: true });
+// "Rule: '{{kitab}}'"
+```
+
+### getSegmentDebugReason()
+
+Convenience wrapper that accepts a segment directly:
+
+```typescript
+import { getSegmentDebugReason } from 'flappa-doormal';
+
+const reason = getSegmentDebugReason(segment);
+const concise = getSegmentDebugReason(segment, { concise: true });
+```
+
+## Debug Output Examples
+
+### Rule-Based Splits
+
+```typescript
+const options = {
+  rules: [
+    { lineStartsWith: ['{{kitab}}', '{{bab}}'], meta: { type: 'chapter' } }
+  ],
+  debug: true
+};
+
+const segments = segmentPages(pages, options);
+
+// Matched first pattern
+segments[0].meta._flappa.rule:
+{
+  index: 0,
+  patternType: 'lineStartsWith',
+  wordIndex: 0,
+  word: '{{kitab}}'
+}
+
+// Matched second pattern
+segments[1].meta._flappa.rule:
+{
+  index: 0,
+  patternType: 'lineStartsWith',
+  wordIndex: 1,
+  word: '{{bab}}'
+}
+```
+
+### Breakpoint Splits
+
+```typescript
+const options = {
+  rules: [...],
+  maxPages: 2,
+  breakpoints: [
+    { pattern: '{{tarqim}}\\s*', split: 'after' },
+    ''
+  ],
+  debug: true
+};
+
+const segments = segmentPages(pages, options);
+
+// Split at punctuation
+segments[5].meta._flappa.breakpoint:
+{
+  index: 0,
+  kind: 'pattern',
+  pattern: '{{tarqim}}\\s*'
+}
+
+// Split at page boundary (fallback)
+segments[10].meta._flappa.breakpoint:
+{
+  index: 1,
+  kind: 'pageBoundary'
+}
+```
+
+### Safety Splits
+
+```typescript
+const options = {
+  rules: [...],
+  maxContentLength: 2000,
+  breakpoints: ['{{tarqim}}'],
+  debug: true
+};
+
+const segments = segmentPages(pages, options);
+
+// No breakpoint matched, safe split at whitespace
+segments[3].meta._flappa.contentLengthSplit:
+{
+  maxContentLength: 2000,
+  actualLength: 2147,
+  splitReason: 'whitespace'
+}
+```
+
+## Customizing Debug Metadata
+
+### Custom Metadata Key
+
+```typescript
+const segments = segmentPages(pages, {
+  rules: [...],
+  debug: {
+    metaKey: '_debug'  // Use '_debug' instead of '_flappa'
+  }
+});
+
+segments[0].meta._debug.rule; // ✅
+segments[0].meta._flappa;     // undefined
+```
+
+### Selective Debug Info
+
+```typescript
+// Only include rule info (skip breakpoints)
+const segments = segmentPages(pages, {
+  rules: [...],
+  debug: {
+    include: ['rule']  // Omit 'breakpoint'
+  }
+});
+
+segments[0].meta._flappa.rule;       // ✅ Present
+segments[0].meta._flappa.breakpoint; // undefined
+```
+
+## Debugging Workflows
+
+<Accordion title="Find Why a Segment Split">
+```typescript
+const segments = segmentPages(pages, {
+  rules: [...],
+  breakpoints: [...],
+  debug: true
+});
+
+// Unexpected segment at index 42
+const problem = segments[42];
+const reason = getDebugReason(problem.meta);
+
+if (problem.meta._flappa?.rule) {
+  console.log(`Split by rule ${problem.meta._flappa.rule.index}`);
+  console.log(`Pattern: ${problem.meta._flappa.rule.word}`);
+} else if (problem.meta._flappa?.breakpoint) {
+  console.log(`Split by breakpoint ${problem.meta._flappa.breakpoint.index}`);
+  console.log(`Pattern: ${problem.meta._flappa.breakpoint.pattern}`);
+}
+```
+</Accordion>
+
+<Accordion title="Audit All Split Reasons">
+```typescript
+const segments = segmentPages(pages, { rules: [...], debug: true });
+
+const splitReasons = new Map<string, number>();
+
+for (const seg of segments) {
+  const reason = getDebugReason(seg.meta, { concise: true });
+  splitReasons.set(reason, (splitReasons.get(reason) || 0) + 1);
+}
+
+console.table(Array.from(splitReasons.entries()));
+// ┌─────────┬────────────────────┬───────┐
+// │ (index) │         0          │   1   │
+// ├─────────┼────────────────────┼───────┤
+// │    0    │  'Rule: {{kitab}}' │  42   │
+// │    1    │   'Rule: {{bab}}'  │  156  │
+// │    2    │ 'Breakpoint: ""'   │  23   │
+// └─────────┴────────────────────┴───────┘
+```
+</Accordion>
+
+<Accordion title="Find Rules That Never Matched">
+```typescript
+const options = { rules: [...], debug: true };
+const segments = segmentPages(pages, options);
+
+const matchedRules = new Set(
+  segments
+    .map(s => s.meta?._flappa?.rule?.index)
+    .filter(i => i !== undefined)
+);
+
+const unmatchedRules = options.rules
+  .map((rule, i) => ({ rule, index: i }))
+  .filter(({ index }) => !matchedRules.has(index));
+
+if (unmatchedRules.length > 0) {
+  console.warn('These rules never matched:');
+  unmatchedRules.forEach(({ rule, index }) => {
+    console.log(`  Rule ${index}:`, rule);
+  });
+}
+```
+</Accordion>
+
+<Accordion title="Export Debug Report">
+```typescript
+import { getSegmentDebugReason } from 'flappa-doormal';
+
+const segments = segmentPages(pages, { rules: [...], debug: true });
+
+const report = segments.map((seg, i) => ({
+  index: i,
+  from: seg.from,
+  to: seg.to,
+  preview: seg.content.slice(0, 50),
+  reason: getSegmentDebugReason(seg),
+  reasonConcise: getSegmentDebugReason(seg, { concise: true })
+}));
+
+// Write to file for analysis
+await Bun.write('debug-report.json', JSON.stringify(report, null, 2));
+```
+</Accordion>
+
+## Performance Considerations
+
+<Warning>
+Debug metadata increases output size and processing time:
+
+- **Memory**: Each segment gains 50-200 bytes of metadata
+- **Serialization**: JSON output is 10-20% larger
+- **Processing**: Minimal overhead (< 1% for most workloads)
+
+**Recommendation**: Enable debug mode only during development or troubleshooting.
+</Warning>
+
+```typescript
+// Conditional debug based on environment
+const segments = segmentPages(pages, {
+  rules: [...],
+  debug: process.env.NODE_ENV === 'development'
+});
+```
+
+## TypeScript Integration
+
+```typescript
+import type { Segment } from 'flappa-doormal';
+
+// Type guard for debug metadata
+function hasDebugInfo(segment: Segment): segment is Segment & {
+  meta: { _flappa: NonNullable<Segment['meta']>['_flappa'] }
+} {
+  return !!segment.meta?._flappa;
+}
+
+// Usage
+if (hasDebugInfo(segment)) {
+  const ruleIndex = segment.meta._flappa.rule?.index;
+  // TypeScript knows _flappa exists
+}
+```
+
+## Implementation Reference
+
+From `src/segmentation/debug-meta.ts:7-20`:
+
+```typescript
+export const resolveDebugConfig = (debug: unknown) => {
+    if (debug === true) {
+        return { includeBreakpoint: true, includeRule: true, metaKey: '_flappa' };
+    }
+
+    if (!debug || typeof debug !== 'object') {
+        return null;
+    }
+
+    const { metaKey, include } = debug as any;
+    const includeRule = Array.isArray(include) ? include.includes('rule') : true;
+    const includeBreakpoint = Array.isArray(include) ? include.includes('breakpoint') : true;
+    return { includeBreakpoint, includeRule, metaKey: typeof metaKey === 'string' && metaKey ? metaKey : '_flappa' };
+};
+```
+
+## See Also
+
+- [Performance Tips](/advanced/performance) - Optimize debug workflows
+- [Rule Validation](/reference/validation) - Catch rule errors before runtime

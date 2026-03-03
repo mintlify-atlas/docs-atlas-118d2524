@@ -1,0 +1,152 @@
+---
+title: optimizeRules
+description: Merge and sort split rules by specificity for optimal matching performance
+---
+
+## Function Signature
+
+```typescript
+function optimizeRules(rules: SplitRule[]): OptimizeResult
+```
+
+## Description
+
+Optimizes an array of split rules by merging compatible rules and sorting by specificity. This function:
+
+- **Merges** rules with the same pattern type and identical metadata/options into a single rule with combined patterns
+- **Deduplicates** patterns within merged rules
+- **Sorts** patterns by length (longest first) for optimal matching
+- **Orders** rules by specificity score (rules with longer patterns are tried first)
+
+This optimization maximizes match performance by reducing redundant pattern matching and ensuring specific patterns are tested before generic ones.
+
+## Parameters
+
+<ParamField path="rules" type="SplitRule[]" required>
+  Array of split rules to optimize. Can include rules with `lineStartsWith`, `lineStartsAfter`, `lineEndsWith`, `template`, or `regex` patterns.
+</ParamField>
+
+## Return Type
+
+<ResponseField name="OptimizeResult" type="object">
+  <ResponseField name="rules" type="SplitRule[]">
+    Optimized rules (merged and sorted by specificity)
+  </ResponseField>
+  <ResponseField name="mergedCount" type="number">
+    Number of rules that were merged into existing rules
+  </ResponseField>
+</ResponseField>
+
+## Mergeable Pattern Types
+
+Only rules with these pattern types can be merged:
+
+- `lineStartsWith`
+- `lineStartsAfter`
+- `lineEndsWith`
+
+Rules with `template` or `regex` patterns are not merged but will still be included in the output and sorted by specificity.
+
+## Merge Criteria
+
+Two rules can be merged if:
+
+1. They have the same pattern type (e.g., both use `lineStartsWith`)
+2. They have identical metadata (`meta` field)
+3. They have identical options (`fuzzy`, `split`, `min`, `max`, `exclude`, etc.)
+
+When merged, their pattern arrays are combined and deduplicated.
+
+## Specificity Sorting
+
+Rules are sorted by specificity score:
+
+- For mergeable pattern types (`lineStartsWith`, `lineStartsAfter`, `lineEndsWith`): the length of the longest pattern in the array
+- For other types (`template`, `regex`): the total pattern string length
+
+Higher specificity rules appear first in the output, ensuring specific patterns are matched before generic ones.
+
+## Usage Examples
+
+### Basic Optimization
+
+```typescript
+import { optimizeRules } from 'flappa-doormal';
+
+const rules = [
+  { lineStartsWith: ['{{bab}}'], meta: { type: 'chapter' } },
+  { lineStartsWith: ['{{kitab}}'], meta: { type: 'chapter' } },
+  { lineStartsWith: ['{{basmalah}}'] },
+  { lineStartsWith: ['{{fasl}}'] },
+];
+
+const result = optimizeRules(rules);
+// result.rules: [
+//   { lineStartsWith: ['{{bab}}', '{{kitab}}'], meta: { type: 'chapter' } },
+//   { lineStartsWith: ['{{basmalah}}', '{{fasl}}'] },
+// ]
+// result.mergedCount: 2
+```
+
+### Deduplication
+
+```typescript
+const rules = [
+  { lineStartsWith: ['{{raqms}} {{dash}}', '{{tarqim}}'] },
+  { lineStartsWith: ['{{tarqim}}', '{{nums}}'] },  // {{tarqim}} is duplicate
+];
+
+const result = optimizeRules(rules);
+// result.rules: [
+//   { lineStartsWith: ['{{raqms}} {{dash}}', '{{tarqim}}', '{{nums}}'] }
+// ]
+// Patterns sorted by length: longest first
+```
+
+### Preserving Non-Mergeable Rules
+
+```typescript
+const rules = [
+  { lineStartsWith: ['{{bab}}'] },
+  { template: '^{{raqms:num}} {{dash}} {{:text}}' },  // Not merged
+  { lineStartsWith: ['{{kitab}}'] },
+  { regex: '^[٠-٩]+\\s*[-–—]' },  // Not merged
+];
+
+const result = optimizeRules(rules);
+// result.rules: [
+//   { lineStartsWith: ['{{bab}}', '{{kitab}}'] },
+//   { template: '^{{raqms:num}} {{dash}} {{:text}}' },
+//   { regex: '^[٠-٩]+\\s*[-–—]' },
+// ]
+// All rules preserved, lineStartsWith patterns merged
+```
+
+### Different Metadata Prevents Merging
+
+```typescript
+const rules = [
+  { lineStartsWith: ['{{bab}}'], meta: { type: 'chapter' } },
+  { lineStartsWith: ['{{kitab}}'], meta: { type: 'book' } },  // Different meta
+];
+
+const result = optimizeRules(rules);
+// result.rules: [
+//   { lineStartsWith: ['{{bab}}'], meta: { type: 'chapter' } },
+//   { lineStartsWith: ['{{kitab}}'], meta: { type: 'book' } },
+// ]
+// result.mergedCount: 0
+// Rules NOT merged due to different metadata
+```
+
+## Best Practices
+
+1. **Call before segmentation**: Optimize rules once before passing to `segmentPages()` to avoid redundant processing
+2. **Monitor merge count**: Use `mergedCount` to understand how much optimization occurred
+3. **Order doesn't matter in input**: The function will sort by specificity regardless of input order
+4. **Preserve user rules**: Store both original and optimized rules if you need to show users their original configuration
+
+## Related Functions
+
+- [`segmentPages`](/api/segment-pages) - Main segmentation function that accepts optimized rules
+- [`validateRules`](/api/validate-rules) - Validate rule syntax before optimization

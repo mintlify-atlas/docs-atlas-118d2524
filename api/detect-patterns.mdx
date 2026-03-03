@@ -1,0 +1,173 @@
+---
+title: Pattern Detection Functions
+description: Auto-detect token patterns in text and suggest rule configurations
+---
+
+## detectTokenPatterns
+
+### Function Signature
+
+```typescript
+export const detectTokenPatterns = (text: string): DetectedPattern[];
+```
+
+Analyzes text and returns all detected token patterns with their positions. Patterns are detected in priority order to avoid partial matches.
+
+### Parameters
+
+<ParamField path="text" type="string" required>
+  The text to analyze for token patterns
+</ParamField>
+
+### Return Value
+
+<ResponseField name="DetectedPattern[]" type="array">
+  Array of detected patterns sorted by position (ascending)
+  
+  <ResponseField name="token" type="string">
+    Token name from `TOKEN_PATTERNS` (e.g., `'raqms'`, `'dash'`, `'naql'`)
+  </ResponseField>
+  
+  <ResponseField name="match" type="string">
+    The matched text from the original content
+  </ResponseField>
+  
+  <ResponseField name="index" type="number">
+    Start index in the original text
+  </ResponseField>
+  
+  <ResponseField name="endIndex" type="number">
+    End index (exclusive) in the original text
+  </ResponseField>
+</ResponseField>
+
+### Example
+
+```typescript
+import { detectTokenPatterns } from 'flappa-doormal';
+
+const detected = detectTokenPatterns('٣٤ - حدثنا');
+// [
+//   { token: 'raqms', match: '٣٤', index: 0, endIndex: 2 },
+//   { token: 'dash', match: '-', index: 3, endIndex: 4 },
+//   { token: 'naql', match: 'حدثنا', index: 5, endIndex: 10 }
+// ]
+```
+
+### Notes
+
+- Processes tokens in priority order (most specific first) to avoid partial matches
+- Example: `'raqms'` is checked before `'raqm'` so "٣٤" matches as a multi-digit number, not just the first digit
+- Ranges from earlier detections are excluded from subsequent token matching to prevent overlaps
+
+---
+
+## suggestPatternConfig
+
+### Function Signature
+
+```typescript
+export const suggestPatternConfig = (
+    detected: DetectedPattern[],
+): { 
+  patternType: 'lineStartsWith' | 'lineStartsAfter'; 
+  fuzzy: boolean; 
+  metaType?: string 
+};
+```
+
+Determines the best pattern type for auto-generated rules based on detected patterns.
+
+### Parameters
+
+<ParamField path="detected" type="DetectedPattern[]" required>
+  Array of detected patterns from `detectTokenPatterns()`
+</ParamField>
+
+### Return Value
+
+<ResponseField name="config" type="object">
+  Suggested rule configuration
+  
+  <ResponseField name="patternType" type="'lineStartsWith' | 'lineStartsAfter'">
+    Recommended pattern type:
+    - `'lineStartsWith'`: Keep marker in content (for structural tokens like `{{basmalah}}`, `{{bab}}`, `{{kitab}}`, `{{fasl}}`)
+    - `'lineStartsAfter'`: Strip marker from content (for numbered patterns like `{{raqms}}`, `{{numbered}}`)
+  </ResponseField>
+  
+  <ResponseField name="fuzzy" type="boolean">
+    Whether to enable fuzzy (diacritic-insensitive) matching. Set to `true` for structural tokens, `false` for numbered patterns.
+  </ResponseField>
+  
+  <ResponseField name="metaType" type="string" optional>
+    Suggested metadata type field value (e.g., `'chapter'`, `'hadith'`, `'kitab'`, `'bab'`, `'fasl'`)
+  </ResponseField>
+</ResponseField>
+
+### Example
+
+```typescript
+import { detectTokenPatterns, suggestPatternConfig } from 'flappa-doormal';
+
+const detected = detectTokenPatterns('٣٤ - حدثنا');
+const config = suggestPatternConfig(detected);
+// { patternType: 'lineStartsAfter', fuzzy: false, metaType: 'hadith' }
+
+const detected2 = detectTokenPatterns('باب الإيمان');
+const config2 = suggestPatternConfig(detected2);
+// { patternType: 'lineStartsWith', fuzzy: true, metaType: 'bab' }
+```
+
+### Decision Logic
+
+1. **Structural tokens** (`basmalah`, `kitab`, `bab`, `fasl`) → `lineStartsWith` + `fuzzy: true`
+2. **Numbered patterns** (`raqms`, `raqm`, `numbered`) → `lineStartsAfter` + `fuzzy: false` + `metaType: 'hadith'`
+3. **Default** → `lineStartsAfter` + `fuzzy: false`
+
+### Notes
+
+- This function implements heuristics based on common Arabic text segmentation patterns
+- The suggestions work well for hadith collections and classical Arabic books
+- You can override the suggestions based on your specific use case
+
+---
+
+## Full Workflow Example
+
+Combine both functions to auto-generate a complete rule from highlighted text:
+
+```typescript
+import { 
+  detectTokenPatterns, 
+  suggestPatternConfig,
+  generateTemplateFromText 
+} from 'flappa-doormal';
+
+const text = '٣٤ - حدثنا محمد';
+
+// Step 1: Detect patterns
+const detected = detectTokenPatterns(text);
+// [{ token: 'raqms', ... }, { token: 'dash', ... }, { token: 'naql', ... }]
+
+// Step 2: Generate template
+const template = generateTemplateFromText(text, detected);
+// "{{raqms}} {{dash}} {{naql}}"
+
+// Step 3: Get suggested config
+const config = suggestPatternConfig(detected);
+// { patternType: 'lineStartsAfter', fuzzy: false, metaType: 'hadith' }
+
+// Step 4: Build the rule
+const rule = {
+  [config.patternType]: [template],
+  fuzzy: config.fuzzy,
+  meta: { type: config.metaType },
+};
+// {
+//   lineStartsAfter: ['{{raqms}} {{dash}} {{naql}}'],
+//   fuzzy: false,
+//   meta: { type: 'hadith' }
+// }
+```
+
+This workflow is ideal for UI features where users highlight example text and the system auto-generates segmentation rules.

@@ -1,0 +1,259 @@
+---
+title: 'Preprocessing Transforms'
+description: 'Text normalization functions applied before segmentation'
+---
+
+Preprocessing transforms clean and normalize text before pattern matching. They fix common OCR artifacts, remove invisible Unicode characters, and standardize text formatting.
+
+Transforms run per-page in array order, before `buildPageMap()` is called. Each can be limited to specific pages using `min`/`max` constraints.
+
+## Using Transforms
+
+```typescript
+import { segmentPages } from 'flappa-doormal';
+
+const segments = segmentPages(pages, {
+  rules: [...],
+  preprocess: [
+    'removeZeroWidth',                              // All pages
+    { type: 'condenseEllipsis', min: 100 },        // Pages 100+
+    { type: 'fixTrailingWaw', min: 50, max: 500 }, // Pages 50-500
+  ]
+});
+```
+
+## Available Transforms
+
+### removeZeroWidth
+
+Removes invisible zero-width Unicode control characters that can interfere with pattern matching:
+- U+200B–U+200F (Zero Width Space, Joiners, Direction Marks)
+- U+202A–U+202E (Bidirectional Formatting)
+- U+2060–U+2064 (Word Joiner, Invisible Operators)
+- U+FEFF (Byte Order Mark / Zero Width No-Break Space)
+
+<ParamField path="mode" type="'strip' | 'space'" default="'strip'">
+  How to handle zero-width characters:
+  - `'strip'`: Remove entirely (default)
+  - `'space'`: Replace with single space (preserves word boundaries)
+</ParamField>
+
+<ParamField path="min" type="number" optional>
+  Minimum page ID for this transform
+</ParamField>
+
+<ParamField path="max" type="number" optional>
+  Maximum page ID for this transform
+</ParamField>
+
+#### Examples
+
+```typescript
+// Strip from all pages
+preprocess: ['removeZeroWidth']
+
+// Replace with spaces (preserves word boundaries)
+preprocess: [{ type: 'removeZeroWidth', mode: 'space' }]
+
+// Only on specific pages
+preprocess: [{ type: 'removeZeroWidth', min: 10, max: 100 }]
+```
+
+#### Direct Usage
+
+```typescript
+import { removeZeroWidth } from 'flappa-doormal';
+
+const cleaned = removeZeroWidth('text\u200Bwith\u200Cinvisible\uFEFFchars');
+// → 'textwithinvisiblechars'
+
+const withSpaces = removeZeroWidth('text\u200Bwith\u200Cinvisible', 'space');
+// → 'text with invisible'
+```
+
+### condenseEllipsis
+
+Condenses multiple periods (`...`) into the ellipsis character (`…`).
+
+This prevents `{{tarqim}}` breakpoints from false-matching inside ellipsis sequences, since the `.` pattern in `{{tarqim}}` matches individual periods but not the `…` character.
+
+<ParamField path="min" type="number" optional>
+  Minimum page ID for this transform
+</ParamField>
+
+<ParamField path="max" type="number" optional>
+  Maximum page ID for this transform
+</ParamField>
+
+#### Examples
+
+```typescript
+// Apply to all pages
+preprocess: ['condenseEllipsis']
+
+// Only on specific pages
+preprocess: [{ type: 'condenseEllipsis', min: 50 }]
+```
+
+#### Direct Usage
+
+```typescript
+import { condenseEllipsis } from 'flappa-doormal';
+
+const text = condenseEllipsis('Speaker: ... and then...');
+// → 'Speaker: … and then…'
+```
+
+**Before:**
+```
+Speaker: ... and then...
+```
+
+**After:**
+```
+Speaker: … and then…
+```
+
+Without this transform, `{{tarqim}}` would incorrectly split at each period in `...`.
+
+### fixTrailingWaw
+
+Joins trailing و (waw) to the next word.
+
+Fixes common OCR/digitization artifacts where the Arabic conjunction و appears separated from its following word. This can break word-based pattern matching.
+
+Transforms: `' و '` → `' و'` (joins waw to next word)
+
+<ParamField path="min" type="number" optional>
+  Minimum page ID for this transform
+</ParamField>
+
+<ParamField path="max" type="number" optional>
+  Maximum page ID for this transform
+</ParamField>
+
+#### Examples
+
+```typescript
+// Apply to all pages
+preprocess: ['fixTrailingWaw']
+
+// Only on specific pages
+preprocess: [{ type: 'fixTrailingWaw', min: 100, max: 500 }]
+```
+
+#### Direct Usage
+
+```typescript
+import { fixTrailingWaw } from 'flappa-doormal';
+
+const text = fixTrailingWaw('الكتاب و السنة');
+// → 'الكتاب والسنة'
+```
+
+**Before:**
+```
+الكتاب و السنة
+```
+
+**After:**
+```
+الكتاب والسنة
+```
+
+## Low-Level API
+
+For custom preprocessing pipelines:
+
+### applyPreprocessToPage
+
+Applies an array of transforms to a single page's content.
+
+<ParamField path="content" type="string" required>
+  Page content to transform
+</ParamField>
+
+<ParamField path="pageId" type="number" required>
+  Page ID for constraint checking (`min`/`max`)
+</ParamField>
+
+<ParamField path="transforms" type="PreprocessTransform[]" required>
+  Array of transforms to apply in order
+</ParamField>
+
+<ResponseField name="result" type="string">
+  Transformed content
+</ResponseField>
+
+#### Example
+
+```typescript
+import { applyPreprocessToPage } from 'flappa-doormal';
+
+const cleaned = applyPreprocessToPage(
+  pageContent,
+  pageId,
+  [
+    'removeZeroWidth',
+    { type: 'condenseEllipsis', min: 100 },
+  ]
+);
+```
+
+## Type Reference
+
+### PreprocessTransform
+
+String shorthand or object with constraints:
+
+```typescript
+type PreprocessTransform =
+  | 'removeZeroWidth'
+  | 'condenseEllipsis'
+  | 'fixTrailingWaw'
+  | RemoveZeroWidthRule
+  | CondenseEllipsisRule
+  | FixTrailingWawRule;
+```
+
+### RemoveZeroWidthRule
+
+```typescript
+type RemoveZeroWidthRule = PageRangeConstraint & {
+  type: 'removeZeroWidth';
+  mode?: 'strip' | 'space';
+};
+```
+
+### CondenseEllipsisRule
+
+```typescript
+type CondenseEllipsisRule = PageRangeConstraint & {
+  type: 'condenseEllipsis';
+};
+```
+
+### FixTrailingWawRule
+
+```typescript
+type FixTrailingWawRule = PageRangeConstraint & {
+  type: 'fixTrailingWaw';
+};
+```
+
+### PageRangeConstraint
+
+```typescript
+type PageRangeConstraint = {
+  min?: number;
+  max?: number;
+};
+```
+
+## Notes
+
+- Transforms run in array order
+- Each transform is checked against `min`/`max` constraints before applying
+- Transforms that don't match page constraints are skipped
+- String shorthands apply to all pages with default settings
+- Use object forms for page-specific or mode-specific behavior

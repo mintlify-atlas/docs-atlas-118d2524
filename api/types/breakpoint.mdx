@@ -1,0 +1,257 @@
+---
+title: "Breakpoint"
+description: "Breakpoint patterns for limiting segment size"
+---
+
+## Breakpoint
+
+A breakpoint can be a simple string pattern or an object with constraints.
+
+String breakpoints apply to all pages. Object breakpoints can specify `min`/`max` to limit which pages they apply to.
+
+```typescript
+export type Breakpoint = string | BreakpointRule;
+```
+
+### Examples
+
+```typescript
+// String (applies everywhere)
+'{{tarqim}}\\s*'
+
+// Object with constraints (only from page 10+)
+{ pattern: '{{tarqim}}\\s*', min: 10 }
+```
+
+## BreakpointRule
+
+A breakpoint pattern with optional page constraints.
+
+Use this to control which pages a breakpoint pattern applies to. Patterns outside the specified range are skipped, allowing the next breakpoint pattern (or fallback) to be tried.
+
+```typescript
+export type BreakpointRule = PageRangeConstraintWithExclude & {
+  pattern?: string;
+  regex?: string;
+  words?: string[];
+  split?: 'at' | 'after';
+  skipWhen?: string;
+};
+```
+
+### Examples
+
+```typescript
+// Only apply punctuation-based breaking from page 10 onwards
+{ pattern: '{{tarqim}}', min: 10 }
+
+// Apply to specific page range (pages 10-50)
+{ pattern: '{{tarqim}}', min: 10, max: 50 }
+
+// Break at specific words (auto whitespace boundary, split:'at' default)
+{ words: ['فهذا', 'ثم', 'أقول'], min: 100 }
+```
+
+## Fields
+
+<ResponseField name="pattern" type="string">
+  Regex pattern for breaking (supports token expansion). Empty string `''` means fall back to page boundary.
+
+  Brackets `()[]` outside `{{tokens}}` are auto-escaped (like `template` patterns). For raw regex with full control, use `regex` instead.
+
+  If both `pattern` and `regex` are specified, `regex` takes precedence.
+
+  **Mutually exclusive** with `words`.
+</ResponseField>
+
+<ResponseField name="regex" type="string">
+  Raw regex pattern (supports token expansion, NO bracket auto-escaping).
+
+  Use this when you need regex features like non-capturing groups `(?:...)`, lookaheads, or character classes with parentheses.
+
+  If both `pattern` and `regex` are specified, `regex` takes precedence.
+
+  **Mutually exclusive** with `words`.
+
+  ```typescript
+  // Non-capturing alternation (won't work in pattern due to auto-escaping)
+  { regex: '\\s+(?:ولهذا|وكذلك|فلذلك)', split: 'at' }
+  ```
+</ResponseField>
+
+<ResponseField name="words" type="string[]">
+  Array of words/phrases to break on with automatic whitespace boundary.
+
+  Each word is:
+  - Trimmed of leading whitespace (trailing whitespace preserved for whole-word matching)
+  - Escaped for regex metacharacters (except inside `{{tokens}}`)
+  - Token-expanded
+  - Wrapped in non-capturing group for alternation
+  - Sorted by length descending (longest match first)
+
+  Generates regex: `\s+(?:word1|word2|...)`
+
+  **Mutually exclusive** with `pattern` and `regex`.
+
+  **Default**: `split: 'at'` (when words is specified)
+
+  <Expandable title="Word examples">
+    ```typescript
+    // Simple words
+    { words: ['فهذا', 'ثم', 'أقول'], min: 100 }
+
+    // With tokens
+    { words: ['{{naql}}', 'وكذلك'] }
+
+    // Override split behavior
+    { words: ['والله أعلم'], split: 'after' }
+    ```
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="split" type="'at' | 'after'" default="'after' (or 'at' when using words)">
+  Where to split relative to the match.
+  - `'at'`: New segment starts AT the match (previous segment does NOT include match)
+  - `'after'`: New segment starts AFTER the match (previous segment ENDS WITH match)
+
+  **Note**: For empty pattern `''`, `split` is ignored (page boundary). Invalid values are treated as `'after'`.
+</ResponseField>
+
+<ResponseField name="min" type="number">
+  Minimum page ID for this breakpoint to apply. Items on pages with `id < min` are skipped.
+</ResponseField>
+
+<ResponseField name="max" type="number">
+  Maximum page ID for this breakpoint to apply. Items on pages with `id > max` are skipped.
+</ResponseField>
+
+<ResponseField name="exclude" type="PageRange[]">
+  Specific pages or page ranges to exclude.
+
+  ```typescript
+  // Exclude specific pages
+  exclude: [1, 2, 5]
+
+  // Exclude page ranges
+  exclude: [[1, 10], [50, 100]]
+
+  // Mix single pages and ranges
+  exclude: [1, [5, 10], 50]
+  ```
+</ResponseField>
+
+<ResponseField name="skipWhen" type="string">
+  Skip this breakpoint if the segment content matches this pattern.
+
+  Supports token expansion (e.g., `{{kitab}}`). When the segment's remaining content matches this regex, the breakpoint pattern is skipped and the next breakpoint in the array is tried.
+
+  Useful for excluding title pages or front matter without needing to specify explicit page ranges.
+
+  ```typescript
+  // Skip punctuation breakpoint for short content (likely titles)
+  { pattern: '{{tarqim}}', skipWhen: '^.{1,20}$' }
+
+  // Skip for content containing "kitab" (book) marker
+  { pattern: '\\.', skipWhen: '{{kitab}}' }
+  ```
+</ResponseField>
+
+## Pattern vs Regex
+
+| Field | Bracket escaping | Use case |
+|-------|-----------------|----------|
+| `pattern` | `()[]` auto-escaped | Simple patterns, token-friendly |
+| `regex` | None (raw regex) | Complex regex with groups, lookahead |
+
+### Examples
+
+```typescript
+// pattern field - brackets are auto-escaped (matches literal parentheses)
+{ pattern: '(a)', split: 'after' }
+
+// regex field - raw regex, use for non-capturing groups
+{ regex: '\\s+(?:ولهذا|وكذلك|فلذلك)', split: 'at' }
+
+// Both support token expansion
+{ regex: '{{tarqim}}\\s*', split: 'after' }
+```
+
+## Split Behavior
+
+**Important: Split Defaults Differ**
+
+| Type | Default `split` |
+|------|----------------|
+| **Rules** (SplitRule) | `'at'` |
+| **Breakpoints** (BreakpointRule) | `'after'` |
+
+### Split: 'after' (default)
+
+Previous segment ends WITH the matched text.
+
+```typescript
+const options = {
+  rules: [{ lineStartsWith: ['{{bab}}'] }],
+  maxPages: 2,
+  breakpoints: [
+    { pattern: '{{tarqim}}\\s*', split: 'after' }
+  ]
+};
+
+// Input: "Text continues. Another sentence."
+// Splits at "."
+// Segment 1: "Text continues."
+// Segment 2: " Another sentence."
+```
+
+### Split: 'at'
+
+Match starts the next segment (previous segment does NOT include match).
+
+```typescript
+const options = {
+  rules: [{ lineStartsWith: ['{{bab}}'] }],
+  maxPages: 2,
+  breakpoints: [
+    { regex: '\\s+(?:ولهذا|وكذلك)', split: 'at' }
+  ]
+};
+
+// Input: "Text continues ولهذا more text"
+// Splits at " ولهذا"
+// Segment 1: "Text continues"
+// Segment 2: " ولهذا more text"
+```
+
+## Usage with SegmentationOptions
+
+Breakpoints provide a post-processing mechanism for limiting segment size. Breakpoints run AFTER all structural rules.
+
+```typescript
+import { segmentPages } from 'flappa-doormal';
+
+const segments = segmentPages(pages, {
+  rules: [
+    { lineStartsWith: ['{{basmalah}}'] },
+    { lineStartsWith: ['{{bab}}'], meta: { type: 'chapter' } },
+  ],
+  maxPages: 2,
+  breakpoints: [
+    { pattern: '{{tarqim}}\\s*', split: 'after' }, // Punctuation ends current segment
+    { regex: '\\s+(?:ولهذا|وكذلك)', split: 'at' },   // Word starts next segment
+    '',                                              // Fall back to page boundary
+  ],
+  prefer: 'longer',
+});
+```
+
+### Key Behaviors
+
+- **Pattern order matters**: First matching pattern wins
+- **`prefer: 'longer'`**: Finds LAST match in window (greedy)
+- **`prefer: 'shorter'`**: Finds FIRST match (conservative)
+- **Recursive**: If split result still exceeds `maxPages`, breakpoints runs again
+- **Lookahead patterns unsupported**: Zero-length matches are skipped; use `split: 'at'` instead
+- **Position 0 protection**: Matches at position 0 are skipped for `split: 'at'` to prevent empty segments
+- **Mid-word matching caveat**: Patterns match substrings; use `\s+` prefix for whole-word matching
+- **`\b` doesn't work with Arabic**: Use `\s+` prefix instead (Arabic letters aren't "word characters")

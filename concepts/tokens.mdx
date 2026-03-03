@@ -1,0 +1,404 @@
+---
+title: Tokens
+description: Complete reference of all available tokens with examples and patterns
+---
+
+## Overview
+
+Tokens are human-readable placeholders that expand to regex patterns. They make Arabic text segmentation rules readable and maintainable.
+
+## All Available Tokens
+
+### Structural Markers
+
+#### `{{kitab}}`
+**Matches:** "كتاب" (Book)
+
+**Pattern:** `كتاب`
+
+**Use case:** Mark major book divisions in hadith collections
+
+```typescript
+// Example: كتاب الإيمان (Book of Faith)
+{ lineStartsWith: ['{{kitab}}'], fuzzy: true, meta: { type: 'book' } }
+```
+
+#### `{{bab}}`
+**Matches:** "باب" (Chapter)
+
+**Pattern:** `باب`
+
+**Use case:** Mark chapter divisions
+
+```typescript
+// Example: باب ما جاء في الصلاة (Chapter on what came regarding prayer)
+{ lineStartsWith: ['{{bab}}'], fuzzy: true, meta: { type: 'chapter' } }
+```
+
+#### `{{fasl}}`
+**Matches:** "فصل" or "مسألة" (Section/Issue)
+
+**Pattern:** `فصل|مسألة`
+
+**Use case:** Common in fiqh books for sections
+
+```typescript
+{ lineStartsWith: ['{{fasl}}'], fuzzy: true, meta: { type: 'section' } }
+```
+
+#### `{{basmalah}}`
+**Matches:** "بسم الله" or "﷽"
+
+**Pattern:** `بسم الله|﷽`
+
+**Use case:** Commonly appears at the start of chapters or documents
+
+```typescript
+{ lineStartsWith: ['{{basmalah}}'], fuzzy: true }
+```
+
+### Transmission Phrases
+
+#### `{{naql}}`
+**Matches:** Hadith transmission phrases
+
+**Pattern:** `حدثني|وأخبرنا|حدثنا|سمعت|أنبأنا|وحدثنا|أخبرنا|وحدثني|وحدثنيه`
+
+**Use case:** Identify narrator chains in hadith collections
+
+```typescript
+// Matches: حدثنا (he narrated to us)
+//          أخبرنا (he informed us)
+//          حدثني (he narrated to me)
+//          and more...
+{ lineStartsWith: ['{{naql}}'], fuzzy: true, split: 'at' }
+```
+
+<Note>
+**Auto-fuzzy:** `{{naql}}` auto-enables fuzzy matching unless `fuzzy: false` is set.
+</Note>
+
+### Digits
+
+#### `{{raqm}}`
+**Matches:** Single Arabic-Indic digit
+
+**Pattern:** `[\u0660-\u0669]`
+
+**Example:** `٥`
+
+```typescript
+{ template: '{{raqm}}+' } // One or more digits
+```
+
+#### `{{raqms}}`
+**Matches:** One or more Arabic-Indic digits
+
+**Pattern:** `[\u0660-\u0669]+`
+
+**Example:** `٦٦٩٦`
+
+```typescript
+// Capture hadith number
+{ lineStartsAfter: ['{{raqms:num}} {{dash}} '] }
+```
+
+#### `{{num}}`
+**Matches:** Single ASCII digit
+
+**Pattern:** `\d`
+
+**Example:** `5`
+
+```typescript
+{ template: '{{num}}+' }
+```
+
+#### `{{nums}}`
+**Matches:** One or more ASCII digits
+
+**Pattern:** `\d+`
+
+**Example:** `123`
+
+```typescript
+{ lineStartsWith: ['{{nums}} - '] }
+```
+
+<Note>
+**ASCII vs Arabic-Indic:** Classical Arabic texts use `{{raqms}}` (٠-٩), while modern digitizers often use `{{nums}}` (0-9). Check your source text first.
+</Note>
+
+### Special Characters
+
+#### `{{dash}}`
+**Matches:** Dash variants
+
+**Pattern:** `[-–—ـ]`
+
+**Characters:**
+- `-` (hyphen-minus U+002D)
+- `–` (en-dash U+2013)
+- `—` (em-dash U+2014)
+- `ـ` (tatweel U+0640, Arabic elongation)
+
+```typescript
+// Matches: ٦٦٩٦ - حدثنا  or  ٦٦٩٦ ـ حدثنا
+{ template: '{{raqms}} {{dash}} ' }
+```
+
+#### `{{tarqim}}`
+**Matches:** Arabic/common punctuation
+
+**Pattern:** `[.!?؟؛]`
+
+```typescript
+// Split at sentence endings
+{ lineEndsWith: ['{{tarqim}}'], split: 'after' }
+```
+
+#### `{{bullet}}`
+**Matches:** Bullet point variants
+
+**Pattern:** `[•*°]`
+
+```typescript
+{ lineStartsWith: ['{{bullet}} '] }
+```
+
+#### `{{newline}}`
+**Matches:** Newline character
+
+**Pattern:** `\n`
+
+**Use case:** Useful for breakpoints that split on line boundaries
+
+```typescript
+{
+  breakpoints: ['{{tarqim}}', '{{newline}}', '']
+}
+```
+
+#### `{{hr}}`
+**Matches:** Horizontal rule / separator (5+ repeated characters)
+
+**Pattern:** `[-–—ـ_=]{5,}`
+
+**Example:** `ـــــــــــ`
+
+```typescript
+{ lineStartsWith: ['{{hr}}'], split: 'at' }
+```
+
+### Arabic Letters
+
+#### `{{harf}}`
+**Matches:** Single Arabic letter
+
+**Pattern:** `[أ-ي]`
+
+**Use case:** Match single-letter indicators
+
+```typescript
+// Example: ٧٠١٧ (أ) - بَابُ الْقَيْدِ
+{ lineStartsAfter: ['{{raqms:num}} ({{harf:indicator}}) {{dash}} '] }
+```
+
+#### `{{harfs}}`
+**Matches:** One or more single Arabic letters separated by spaces
+
+**Pattern:** `[أ-ي](?:\s+[أ-ي])*`
+
+**Use case:** Match single-letter codes like "د ت س ي ق"
+
+```typescript
+{ lineStartsWith: ['{{harfs}}:'] }
+```
+
+<Note>
+For multi-letter/digit codes (like `خت ٤`), use `{{rumuz}}` instead.
+</Note>
+
+### Source Abbreviations
+
+#### `{{rumuz}}`
+**Matches:** Rijāl/takhrīj source abbreviations
+
+**Pattern:** Complex pattern matching single-letter codes, two-letter codes, the digit `٤`, and the word `تمييز`
+
+**Use case:** Narrator biography books and takhrīj notes
+
+**Supported codes:**
+- **All six books:** ع
+- **The four Sunan:** ٤
+- **Bukhari:** خ / خت / خغ / بخ / عخ / ز / ي
+- **Muslim:** م / مق / مت
+- **Nasa'i:** س / ن / ص / عس / سي / كن
+- **Abu Dawud:** د / مد / قد / خد / ف / فد / ل / دل / كد / غد / صد
+- **Tirmidhi:** ت / تم
+- **Ibn Majah:** ق / فق
+
+```typescript
+// Example: ١١١٨ ع: ...  or  ١١١٨ خ سي: ...  or  ١١١٨ خ فق: ...
+{ lineStartsAfter: ['{{raqms:num}} {{rumuz}}:'] }
+```
+
+<Warning>
+Single-letter rumuz like `ع` are only matched when they appear as standalone codes, not as the first letter of words like `عَن`.
+</Warning>
+
+### Composite Tokens
+
+#### `{{numbered}}`
+**Matches:** Common hadith numbering format
+
+**Pattern:** `{{raqms}} {{dash}} ` (expands to Arabic-Indic digits + dash + space)
+
+**Example:** `٢٢ - حدثنا`
+
+```typescript
+// Syntactic sugar for:
+{ lineStartsAfter: ['{{raqms}} {{dash}} '] }
+
+// Use the composite token:
+{ lineStartsAfter: ['{{numbered}}'] }
+```
+
+## Token Constants (TypeScript)
+
+For better IDE support and autocomplete:
+
+```typescript
+import { Token } from 'flappa-doormal';
+
+// Available constants:
+Token.BAB         // '{{bab}}'
+Token.BASMALAH    // '{{basmalah}}'
+Token.BULLET      // '{{bullet}}'
+Token.DASH        // '{{dash}}'
+Token.FASL        // '{{fasl}}'
+Token.HARF        // '{{harf}}'
+Token.HARFS       // '{{harfs}}'
+Token.HR          // '{{hr}}'
+Token.KITAB       // '{{kitab}}'
+Token.NAQL        // '{{naql}}'
+Token.NEWLINE     // '{{newline}}'
+Token.NUM         // '{{num}}'
+Token.NUMS        // '{{nums}}'
+Token.NUMBERED    // '{{numbered}}'
+Token.RAQM        // '{{raqm}}'
+Token.RAQMS       // '{{raqms}}'
+Token.RUMUZ       // '{{rumuz}}'
+Token.TARQIM      // '{{tarqim}}'
+```
+
+### Using Token Constants
+
+```typescript
+import { Token, withCapture } from 'flappa-doormal';
+
+// Basic usage
+{ lineStartsWith: [Token.KITAB, Token.BAB] }
+
+// With named captures
+const pattern = withCapture(Token.RAQMS, 'hadithNum') + ' ' + Token.DASH + ' ';
+// Result: '{{raqms:hadithNum}} {{dash}} '
+```
+
+## Token Utilities
+
+### `getAvailableTokens()`
+
+Get a list of all available token names:
+
+```typescript
+import { getAvailableTokens } from 'flappa-doormal';
+
+getAvailableTokens();
+// → ['bab', 'basmalah', 'bullet', 'dash', 'harf', 'kitab', 'naql', 'raqm', 'raqms', ...]
+```
+
+### `getTokenPattern(tokenName)`
+
+Get the regex pattern for a specific token:
+
+```typescript
+import { getTokenPattern } from 'flappa-doormal';
+
+getTokenPattern('raqms');   // → '[\\u0660-\\u0669]+'
+getTokenPattern('dash');    // → '[-–—ـ]'
+getTokenPattern('unknown'); // → undefined
+```
+
+### `containsTokens(query)`
+
+Check if a string contains template tokens:
+
+```typescript
+import { containsTokens } from 'flappa-doormal';
+
+containsTokens('{{raqms}} {{dash}}'); // → true
+containsTokens('plain text');          // → false
+containsTokens('[٠-٩]+ - ');           // → false (raw regex)
+```
+
+## Auto-Fuzzy Tokens
+
+These tokens auto-enable fuzzy matching unless `fuzzy: false` is explicitly set:
+
+| Token | Auto-Fuzzy |
+|-------|------------|
+| `{{bab}}` | ✅ Yes |
+| `{{basmalah}}` | ✅ Yes |
+| `{{fasl}}` | ✅ Yes |
+| `{{kitab}}` | ✅ Yes |
+| `{{naql}}` | ✅ Yes |
+| All others | ❌ No |
+
+```typescript
+// These are equivalent:
+{ lineStartsWith: ['{{bab}}'] }
+{ lineStartsWith: ['{{bab}}'], fuzzy: true }
+
+// To disable auto-fuzzy:
+{ lineStartsWith: ['{{bab}}'], fuzzy: false }
+```
+
+## Examples by Use Case
+
+### Hadith Segmentation
+
+```typescript
+// Simple numbered hadiths
+{ lineStartsAfter: ['{{numbered}}'], meta: { type: 'hadith' } }
+
+// With number extraction
+{ lineStartsAfter: ['{{raqms:num}} {{dash}} '], meta: { type: 'hadith' } }
+```
+
+### Volume/Page References
+
+```typescript
+// Extract volume and page numbers
+{ lineStartsAfter: ['{{raqms:vol}}/{{raqms:page}} {{dash}} '] }
+// meta: { vol: '٣', page: '٤٥٦' }
+```
+
+### Narrator Abbreviations
+
+```typescript
+// Rijāl/takhrīj entries with rumuz codes
+{ lineStartsAfter: ['{{raqms:num}} {{rumuz}}:'], meta: { type: 'entry' } }
+// Matches: ١١١٨ ع: ...  or  ١١١٨ خ سي: ...  or  ١١١٨ خت ٤: ...
+```
+
+### Chapter Detection
+
+```typescript
+// Multi-level hierarchy
+[
+  { lineStartsWith: [Token.KITAB], fuzzy: true, meta: { type: 'book' } },
+  { lineStartsWith: [Token.BAB], fuzzy: true, meta: { type: 'chapter' } },
+  { lineStartsWith: [Token.FASL], fuzzy: true, meta: { type: 'section' } }
+]
+```

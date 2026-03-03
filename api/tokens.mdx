@@ -1,0 +1,267 @@
+---
+title: "Token Constants & Patterns"
+description: "Reference for TOKEN_PATTERNS and pre-defined token constants for pattern matching in Arabic text segmentation"
+---
+
+## Overview
+
+The token system provides human-readable placeholders for complex regex patterns. Use tokens in template strings with `{{token}}` syntax instead of writing raw Unicode patterns.
+
+## Token Constants
+
+Pre-defined constants provide type-safe token references:
+
+```typescript
+import { Token } from 'flappa-doormal';
+
+// Use constants instead of strings
+{ lineStartsWith: [Token.KITAB, Token.BAB] }
+
+// Token constants are just strings in {{token}} format
+Token.BAB        // → '{{bab}}'
+Token.RAQMS      // → '{{raqms}}'
+Token.NUMBERED   // → '{{numbered}}'
+```
+
+### Available Constants
+
+<ParamField path="Token.BAB" type="string">
+  Chapter marker: `{{bab}}`
+  
+  Expands to: `باب`
+</ParamField>
+
+<ParamField path="Token.BASMALAH" type="string">
+  Basmala phrase: `{{basmalah}}`
+  
+  Expands to: `بسم الله|﷽`
+</ParamField>
+
+<ParamField path="Token.BULLET" type="string">
+  Bullet point variants: `{{bullet}}`
+  
+  Expands to: `[•*°]`
+  
+  Matches: `•` `*` `°`
+</ParamField>
+
+<ParamField path="Token.DASH" type="string">
+  Dash variants: `{{dash}}`
+  
+  Expands to: `[-–—ـ]`
+  
+  Matches: `-` (hyphen), `–` (en-dash), `—` (em-dash), `ـ` (tatweel)
+</ParamField>
+
+<ParamField path="Token.FASL" type="string">
+  Section marker: `{{fasl}}`
+  
+  Expands to: `مسألة|فصل`
+</ParamField>
+
+<ParamField path="Token.HARF" type="string">
+  Single Arabic letter: `{{harf}}`
+  
+  Expands to: `[أ-ي]`
+  
+  Does NOT include diacritics
+</ParamField>
+
+<ParamField path="Token.HARFS" type="string">
+  Multiple Arabic letters separated by spaces: `{{harfs}}`
+  
+  Expands to: `[أ-ي](?:\s+[أ-ي])*`
+  
+  Matches: `د ت س` or `أ ب`
+</ParamField>
+
+<ParamField path="Token.HR" type="string">
+  Horizontal rule / separator: `{{hr}}`
+  
+  Expands to: `[-–—ـ_=]{5,}`
+  
+  Matches 5+ repeated dashes, underscores, equals, or tatweels (mixed allowed)
+</ParamField>
+
+<ParamField path="Token.KITAB" type="string">
+  Book marker: `{{kitab}}`
+  
+  Expands to: `كتاب`
+</ParamField>
+
+<ParamField path="Token.NAQL" type="string">
+  Hadith transmission phrases: `{{naql}}`
+  
+  Expands to: `حدثني|وأخبرنا|حدثنا|سمعت|أنبأنا|وحدثنا|أخبرنا|وحدثني|وحدثنيه`
+  
+  Matches narrator introductions like `حدثنا` or `أخبرنا`
+</ParamField>
+
+<ParamField path="Token.NEWLINE" type="string">
+  Newline character: `{{newline}}`
+  
+  Expands to: `\n`
+  
+  Useful for breakpoints that split on line boundaries
+</ParamField>
+
+<ParamField path="Token.NUM" type="string">
+  Single ASCII digit: `{{num}}`
+  
+  Expands to: `\d`
+  
+  Matches: `0-9`
+</ParamField>
+
+<ParamField path="Token.NUMS" type="string">
+  One or more ASCII digits: `{{nums}}`
+  
+  Expands to: `\d+`
+  
+  Matches: `123` or `42`
+</ParamField>
+
+<ParamField path="Token.NUMBERED" type="string">
+  Common hadith numbering format: `{{numbered}}`
+  
+  Expands to: `{{raqms}} {{dash}} ` (composite token)
+  
+  Matches: `٧٥٦٣ - `
+</ParamField>
+
+<ParamField path="Token.RAQM" type="string">
+  Single Arabic-Indic digit: `{{raqm}}`
+  
+  Expands to: `[\u0660-\u0669]`
+  
+  Matches: `٠-٩` (U+0660 to U+0669)
+</ParamField>
+
+<ParamField path="Token.RAQMS" type="string">
+  One or more Arabic-Indic digits: `{{raqms}}`
+  
+  Expands to: `[\u0660-\u0669]+`
+  
+  Matches: `٧٥٦٣` or `٤٢`
+</ParamField>
+
+<ParamField path="Token.RUMUZ" type="string">
+  Rijāl/takhrīj source abbreviations: `{{rumuz}}`
+  
+  Matches one or more codes separated by whitespace
+  
+  Examples: `خت` `خغ` `بخ` `مق` `عس` `سي` `٤` `تمييز`
+</ParamField>
+
+<ParamField path="Token.TARQIM" type="string">
+  Arabic/common punctuation: `{{tarqim}}`
+  
+  Expands to: `[.!?؟؛]`
+  
+  Matches: `.` `!` `?` `؟` `؛`
+</ParamField>
+
+## TOKEN_PATTERNS
+
+The `TOKEN_PATTERNS` object maps token names to their regex patterns. Use this for introspection or advanced use cases.
+
+```typescript
+import { TOKEN_PATTERNS } from 'flappa-doormal';
+
+console.log(TOKEN_PATTERNS.raqms);  // → '[\u0660-\u0669]+'
+console.log(TOKEN_PATTERNS.dash);   // → '[-–—ـ]'
+```
+
+### Pattern Details
+
+| Token | Pattern | Description |
+|-------|---------|-------------|
+| `bab` | `باب` | Chapter marker |
+| `basmalah` | `بسم الله\|﷽` | Basmala (also matches ﷽) |
+| `bullet` | `[•*°]` | Bullet point variants |
+| `dash` | `[-–—ـ]` | Dash variants (hyphen, en-dash, em-dash, tatweel) |
+| `fasl` | `مسألة\|فصل` | Section marker |
+| `harf` | `[أ-ي]` | Single Arabic letter |
+| `harfs` | `[أ-ي](?:\\s+[أ-ي])*` | Multiple Arabic letters (space-separated) |
+| `hr` | `[-–—ـ_=]{5,}` | Horizontal rule (5+ chars) |
+| `kitab` | `كتاب` | Book marker |
+| `naql` | `حدثني\|وأخبرنا\|حدثنا\|...` | Hadith transmission phrases |
+| `newline` | `\\n` | Newline character |
+| `num` | `\\d` | Single ASCII digit |
+| `nums` | `\\d+` | One or more ASCII digits |
+| `numbered` | `[\u0660-\u0669]+ [-–—ـ] ` | Composite: Arabic digits + dash + space |
+| `raqm` | `[\\u0660-\\u0669]` | Single Arabic-Indic digit |
+| `raqms` | `[\\u0660-\\u0669]+` | One or more Arabic-Indic digits |
+| `rumuz` | *(complex)* | Source abbreviations (see AGENTS.md) |
+| `tarqim` | `[.!?؟؛]` | Punctuation marks |
+
+## Named Captures
+
+Tokens support named capture syntax for metadata extraction:
+
+```typescript
+// Basic token (no capture)
+'{{raqms}} {{dash}} '  // → '[٠-٩]+ [-–—ـ] '
+
+// Named capture
+'{{raqms:num}} {{dash}} '  // → '(?<num>[٠-٩]+) [-–—ـ] '
+
+// Capture anything
+'{{:content}}'  // → '(?<content>.+)'
+```
+
+### Usage in Rules
+
+```typescript
+{
+  lineStartsAfter: ['{{raqms:hadithNum}} {{dash}} '],
+  split: 'at'
+}
+// Captures hadith number to segment.meta.hadithNum
+```
+
+## Fuzzy Matching
+
+Some tokens auto-enable fuzzy (diacritic-insensitive) matching:
+
+- `{{bab}}` - باب
+- `{{basmalah}}` - بسم الله
+- `{{fasl}}` - فصل / مسألة  
+- `{{kitab}}` - كتاب
+- `{{naql}}` - حدثنا, أخبرنا, etc.
+
+You can override with `fuzzy: false` in the rule.
+
+## Type Reference
+
+```typescript
+export type TokenKey = keyof typeof Token;
+
+export const Token: {
+  BAB: '{{bab}}';
+  BASMALAH: '{{basmalah}}';
+  BULLET: '{{bullet}}';
+  DASH: '{{dash}}';
+  FASL: '{{fasl}}';
+  HARF: '{{harf}}';
+  HARFS: '{{harfs}}';
+  HR: '{{hr}}';
+  KITAB: '{{kitab}}';
+  NAQL: '{{naql}}';
+  NEWLINE: '{{newline}}';
+  NUM: '{{num}}';
+  NUMBERED: '{{numbered}}';
+  NUMS: '{{nums}}';
+  RAQM: '{{raqm}}';
+  RAQMS: '{{raqms}}';
+  RUMUZ: '{{rumuz}}';
+  TARQIM: '{{tarqim}}';
+};
+
+export const TOKEN_PATTERNS: Record<string, string>;
+```
+
+## See Also
+
+- [Token Utilities](/api/token-utilities) - Functions for working with tokens
+- [Split Rules](/api/split-rules) - Using tokens in segmentation rules

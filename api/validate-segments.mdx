@@ -1,0 +1,332 @@
+---
+title: validateSegments
+description: Validate segmentation output against source pages for attribution and constraint issues
+---
+
+## Function Signature
+
+```typescript
+function validateSegments(
+  pages: Page[],
+  options: SegmentationOptions,
+  segments: Segment[],
+  validationOptions?: ValidationOptions
+): SegmentValidationReport
+```
+
+## Description
+
+Validates a list of segments against the source pages used for segmentation. This function performs comprehensive checks to detect:
+
+- **Page existence** - Invalid page IDs in `from`/`to` references
+- **Content fidelity** - Segment content must exist in the source pages
+- **Page attribution** - `from`/`to` must match actual content location
+- **Page constraints** - `maxPages` violations
+
+This is useful for detecting page attribution issues or `maxPages` violations before sending segments to downstream systems.
+
+## Parameters
+
+<ParamField path="pages" type="Page[]" required>
+  Input pages used for segmentation (same pages passed to `segmentPages`)
+</ParamField>
+
+<ParamField path="options" type="SegmentationOptions" required>
+  Options used during segmentation (for preprocessing/joining consistency). Must be the same options passed to `segmentPages` to ensure validation uses identical preprocessing and page joining behavior.
+  
+  Key fields used in validation:
+  - `preprocess` - Applied to pages before validation (same as segmentation)
+  - `pageJoiner` - How pages are joined (must match segmentation)
+  - `maxPages` - Enforced constraint to check for violations
+</ParamField>
+
+<ParamField path="segments" type="Segment[]" required>
+  The output segments to validate (result from `segmentPages`)
+</ParamField>
+
+<ParamField path="validationOptions" type="ValidationOptions">
+  Optional settings for validation behavior
+  
+  <ParamField path="fullSearchThreshold" type="number" default="500">
+    Threshold for short segment content (characters). Segments shorter than this will trigger a full-document search fallback when content is not found in the expected boundary window.
+  </ParamField>
+</ParamField>
+
+## Return Value
+
+<ResponseField name="SegmentValidationReport" type="object">
+  <ResponseField name="ok" type="boolean">
+    `true` if all segments passed validation, `false` if any issues were found
+  </ResponseField>
+  
+  <ResponseField name="summary" type="object">
+    High-level validation statistics
+    
+    <ResponseField name="pageCount" type="number">
+      Total number of input pages
+    </ResponseField>
+    
+    <ResponseField name="segmentCount" type="number">
+      Total number of segments validated
+    </ResponseField>
+    
+    <ResponseField name="issues" type="number">
+      Total number of validation issues found
+    </ResponseField>
+    
+    <ResponseField name="errors" type="number">
+      Number of error-severity issues
+    </ResponseField>
+    
+    <ResponseField name="warnings" type="number">
+      Number of warning-severity issues
+    </ResponseField>
+  </ResponseField>
+  
+  <ResponseField name="issues" type="SegmentValidationIssue[]">
+    Array of validation issues found (empty if `ok` is `true`)
+    
+    <ResponseField name="type" type="string">
+      Issue type - one of:
+      - `'page_not_found'` - Segment `from` or `to` page doesn't exist in input pages
+      - `'content_not_found'` - Segment content not found in any page content
+      - `'page_attribution_mismatch'` - Content found on different page than `segment.from`
+      - `'max_pages_violation'` - Segment spans more pages than allowed by `maxPages`
+    </ResponseField>
+    
+    <ResponseField name="severity" type="'error' | 'warn'">
+      Severity level of the issue (currently all issues are `'error'`)
+    </ResponseField>
+    
+    <ResponseField name="segmentIndex" type="number">
+      Index of the segment in the input array (0-based)
+    </ResponseField>
+    
+    <ResponseField name="segment" type="object">
+      Snapshot of the segment for debugging
+      
+      <ResponseField name="contentPreview" type="string">
+        First 200 characters of segment content (truncated with `...`)
+      </ResponseField>
+      
+      <ResponseField name="from" type="number">
+        Segment's claimed starting page ID
+      </ResponseField>
+      
+      <ResponseField name="to" type="number | undefined">
+        Segment's claimed ending page ID (if multi-page)
+      </ResponseField>
+    </ResponseField>
+    
+    <ResponseField name="expected" type="object">
+      Expected page attribution (for mismatch/violation issues)
+      
+      <ResponseField name="from" type="number">
+        Expected starting page ID
+      </ResponseField>
+      
+      <ResponseField name="to" type="number">
+        Expected ending page ID
+      </ResponseField>
+    </ResponseField>
+    
+    <ResponseField name="actual" type="object">
+      Actual page attribution found during validation
+      
+      <ResponseField name="from" type="number">
+        Actual starting page ID
+      </ResponseField>
+      
+      <ResponseField name="to" type="number">
+        Actual ending page ID
+      </ResponseField>
+    </ResponseField>
+    
+    <ResponseField name="evidence" type="string">
+      Human-readable description of what was detected
+    </ResponseField>
+    
+    <ResponseField name="hint" type="string">
+      Debugging hint pointing to likely culprit code path or fix
+    </ResponseField>
+    
+    <ResponseField name="pageContext" type="object">
+      Context from the matched page (for attribution mismatch issues)
+      
+      <ResponseField name="pageId" type="number">
+        Page ID where content was actually found
+      </ResponseField>
+      
+      <ResponseField name="pagePreview" type="string">
+        First 200 characters of the page content
+      </ResponseField>
+      
+      <ResponseField name="matchIndex" type="number">
+        Character offset where the match was found (if available)
+      </ResponseField>
+    </ResponseField>
+  </ResponseField>
+</ResponseField>
+
+## Examples
+
+### Basic Validation
+
+```typescript
+import { segmentPages, validateSegments } from 'flappa-doormal';
+
+const pages = [
+  { id: 1, content: '٦٦٩٦ - حَدَّثَنَا أَبُو بَكْرٍ' },
+  { id: 2, content: '٦٦٩٧ - أَخْبَرَنَا عُمَرُ' },
+];
+
+const options = {
+  rules: [{ lineStartsAfter: ['{{raqms:num}} {{dash}} '], split: 'at' }],
+  maxPages: 0
+};
+
+const segments = segmentPages(pages, options);
+const report = validateSegments(pages, options, segments);
+
+if (!report.ok) {
+  console.log('Validation failed!');
+  console.log('Summary:', report.summary);
+  console.log('Issues:', report.issues);
+} else {
+  console.log('All segments valid!');
+}
+```
+
+### Handling Validation Issues
+
+```typescript
+const report = validateSegments(pages, options, segments);
+
+if (!report.ok) {
+  report.issues.forEach((issue, i) => {
+    console.log(`Issue #${i + 1}:`);
+    console.log(`  Type: ${issue.type}`);
+    console.log(`  Segment: ${issue.segmentIndex}`);
+    console.log(`  Evidence: ${issue.evidence}`);
+    console.log(`  Hint: ${issue.hint}`);
+    
+    if (issue.expected && issue.actual) {
+      console.log(`  Expected: page ${issue.expected.from}${issue.expected.to ? `-${issue.expected.to}` : ''}`);
+      console.log(`  Actual: page ${issue.actual.from}${issue.actual.to ? `-${issue.actual.to}` : ''}`);
+    }
+    
+    if (issue.pageContext) {
+      console.log(`  Found on page: ${issue.pageContext.pageId}`);
+      console.log(`  Preview: ${issue.pageContext.pagePreview}`);
+    }
+  });
+}
+```
+
+### With Custom Validation Options
+
+```typescript
+const report = validateSegments(
+  pages,
+  options,
+  segments,
+  {
+    fullSearchThreshold: 1000  // Full-document search for segments < 1000 chars
+  }
+);
+```
+
+## Issue Types and Resolution
+
+### `page_not_found`
+
+**Cause**: Segment references a page ID (`from` or `to`) that doesn't exist in the input pages.
+
+**Evidence Example**: `"Segment.from=5 does not exist in input pages."`
+
+**Hint**: `"Check page IDs passed into segmentPages() and validateSegments()."`
+
+**Resolution**:
+- Verify that all pages used in segmentation are also passed to validation
+- Check that page IDs are sequential and match expected range
+- Ensure no pages were filtered out between segmentation and validation
+
+### `content_not_found`
+
+**Cause**: Segment content is not found in any page content (even with full-document search).
+
+**Evidence Example**: `"Segment content not found in any page content."`
+
+**Hint**: `"Check preprocessing options, joiner settings, or whitespace normalization."`
+
+**Resolution**:
+- Verify that `options` passed to validation exactly matches `options` used in segmentation
+- Check if `preprocess` transforms were applied consistently
+- Verify `pageJoiner` setting matches between segmentation and validation
+- Look for unexpected whitespace normalization or trimming
+
+### `page_attribution_mismatch`
+
+**Cause**: Segment content was found in the joined pages, but on a different page than `segment.from` claims.
+
+**Evidence Example**: `"Content found in joined content at page 5, but segment.from=4."`
+
+**Hint**: `"Check duplicate content handling and boundary detection rules."`
+
+**Resolution**:
+- Check for duplicate or overlapping content across pages
+- Verify boundary detection logic in `buildBoundaryPositions()` and `findPageStartNearExpectedBoundary()`
+- Look for off-by-one errors in page boundary calculations
+- Review `maxPages=0` behavior with identical page prefixes
+
+### `max_pages_violation`
+
+**Cause**: Segment spans more pages than allowed by `maxPages` constraint.
+
+**Evidence Example**: `"Segment spans 3 pages (maxPages=2)."`
+
+**Hint**: `"Check maxPages windowing in breakpoint-processor.ts and page constraints."`
+
+**Resolution**:
+- Verify that breakpoint patterns are matching correctly
+- Check windowing logic in `applyBreakpoints()`
+- Review page boundary detection for multi-page segments
+- Ensure `maxPages` constraint is being enforced during segmentation
+
+## Validation Algorithm
+
+The validation process:
+
+1. **Normalize pages** - Apply same preprocessing transforms as segmentation
+2. **Build joined content** - Concatenate pages with same joiner as segmentation
+3. **Create boundary map** - Track page boundaries in joined content
+4. **For each segment**:
+   - Check if `from` page exists
+   - Check if `to` page exists (if present)
+   - Search for content in expected page boundary window
+   - If not found in window, try widened search with buffer
+   - If still not found and segment is short, try full-document search
+   - Validate `maxPages` constraint (both static and dynamic)
+   - Verify page attribution matches content location
+
+## Performance Considerations
+
+- **Fast path**: Direct `indexOf()` search in expected boundary range (O(n) where n = segment length)
+- **Slow path**: Widened search with ±1000 char buffer when direct search fails
+- **Full search**: Only for short segments (< `fullSearchThreshold`), limited to 50 matches
+- **Binary search**: Used for page boundary lookups (O(log p) where p = page count)
+
+## Notes
+
+- Validation options MUST match segmentation options for accurate results
+- The function does NOT modify segments, it only reports issues
+- Short segments (< 500 chars) get more aggressive search fallbacks
+- `maxPages` violations check both claimed `segment.to` and actual content extent
+- Page boundary detection uses both content matching and cumulative offsets
+- Deviation threshold for boundary matching is 2000 characters
+
+## Related Functions
+
+- [`segmentPages`](/api/segment-pages) - Main segmentation function that produces segments to validate
+- [`SegmentationOptions`](/api/types/segmentation-options) - Configuration type reference
+- [`Segment`](/api/types/segment) - Segment type reference

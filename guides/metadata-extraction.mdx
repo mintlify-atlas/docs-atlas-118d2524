@@ -1,0 +1,463 @@
+---
+title: Metadata Extraction
+description: Extract structured metadata from segments using named capture groups
+---
+
+## Overview
+
+Named captures allow you to extract metadata (hadith numbers, volume/page references, narrator names, etc.) directly from pattern matches. Use the `{{token:name}}` syntax to automatically populate `segment.meta`.
+
+## Basic Named Captures
+
+### Hadith Numbers
+
+```typescript
+const segments = segmentPages(pages, {
+  rules: [{
+    lineStartsAfter: ['{{raqms:hadithNum}} {{dash}} '],
+    split: 'at'
+  }]
+});
+
+// Input: '٦٦٩٦ - حَدَّثَنَا أَبُو بَكْرٍ'
+// Output:
+// {
+//   content: 'حَدَّثَنَا أَبُو بَكْرٍ',
+//   from: 1,
+//   meta: { hadithNum: '٦٦٩٦' }
+// }
+```
+
+### Volume and Page References
+
+```typescript
+const segments = segmentPages(pages, {
+  rules: [{
+    lineStartsAfter: ['{{raqms:vol}}/{{raqms:page}} {{dash}} '],
+    split: 'at'
+  }]
+});
+
+// Input: '٣/٤٥٦ - نص الحديث'
+// Output:
+// {
+//   content: 'نص الحديث',
+//   meta: { vol: '٣', page: '٤٥٦' }
+// }
+```
+
+## Multiple Captures
+
+Capture multiple fields in a single pattern:
+
+```typescript
+const segments = segmentPages(pages, {
+  rules: [{
+    lineStartsAfter: ['{{raqms:num}} {{dash}} {{raqms:num2}} {{dash}} {{raqms:num3}} '],
+    split: 'at'
+  }]
+});
+
+// Input: '٧٠١٦ - ١ - ١ - فَقَصَّتْهَا حَفْصَةُ'
+// Output:
+// {
+//   content: 'فَقَصَّتْهَا حَفْصَةُ',
+//   meta: { num: '٧٠١٦', num2: '١', num3: '١' }
+// }
+```
+
+## Capturing Text Content
+
+Use `{{:name}}` to capture arbitrary text:
+
+```typescript
+const segments = segmentPages(pages, {
+  rules: [{
+    template: '^{{raqms:num}} {{dash}} {{:text}}'
+  }]
+});
+
+// Input: '٦٦٩٦ - حَدَّثَنَا أَبُو بَكْرٍ'
+// Output:
+// {
+//   content: '٦٦٩٦ - حَدَّثَنَا أَبُو بَكْرٍ',  (full line with lineStartsWith)
+//   meta: { num: '٦٦٩٦', text: 'حَدَّثَنَا أَبُو بَكْرٍ' }
+// }
+```
+
+<Warning>
+`{{:text}}` captures match **all remaining text** on the line. Use with `template` or `regex` for fine control.
+</Warning>
+
+## Capturing Letters and Indicators
+
+### Single Letter Indicator
+
+```typescript
+const segments = segmentPages(pages, {
+  rules: [{
+    lineStartsAfter: ['{{raqms:num}} ({{harf:indicator}}) {{dash}} '],
+    split: 'at'
+  }]
+});
+
+// Input: '٧٠١٣ (أ) - بَابُ الْقَيْدِ'
+// Output:
+// {
+//   content: 'بَابُ الْقَيْدِ',
+//   meta: { num: '٧٠١٣', indicator: 'أ' }
+// }
+```
+
+### Letter Codes (Rumuz)
+
+```typescript
+const segments = segmentPages(pages, {
+  rules: [{
+    lineStartsAfter: ['{{raqms:num}} {{rumuz:sources}}:'],
+    split: 'at'
+  }]
+});
+
+// Input: '١١١٨ خ سي: أحمد بن حميد'
+// Output:
+// {
+//   content: 'أحمد بن حميد',
+//   meta: { num: '١١١٨', sources: 'خ سي' }
+// }
+```
+
+## Named Captures with Fuzzy Matching
+
+Combine named captures with fuzzy matching for diacritics:
+
+```typescript
+const segments = segmentPages(pages, {
+  rules: [{
+    fuzzy: true,
+    lineStartsWith: ['{{kitab:book}}'],
+    split: 'at',
+    meta: { type: 'book' }
+  }]
+});
+
+// Matches both:
+// - 'كِتَابُ الصلاة' → meta: { type: 'book', book: 'كتاب' }
+// - 'كتاب الصيام'   → meta: { type: 'book', book: 'كتاب' }
+```
+
+## Mixed Captured and Non-Captured Tokens
+
+Not every token needs to be captured:
+
+```typescript
+const segments = segmentPages(pages, {
+  rules: [{
+    lineStartsWith: ['{{raqms:num}} {{harf}} {{dash}} '],
+    split: 'at'
+  }]
+});
+
+// Input: '٥ أ - البند الأول'
+// Output:
+// {
+//   content: '٥ أ - البند الأول',
+//   meta: { num: '٥' }
+//   // Note: 'harf' not captured (no :name suffix)
+// }
+```
+
+<Note>
+Only tokens with `:name` suffixes are captured. Tokens without suffixes are matched but not extracted.
+</Note>
+
+## Capturing Narrator Phrases
+
+The `{{naql}}` token can capture which narrator phrase was matched:
+
+```typescript
+const segments = segmentPages(pages, {
+  rules: [{
+    fuzzy: true,
+    lineStartsWith: ['{{naql:phrase}}'],
+    split: 'at'
+  }]
+});
+
+// Input: 'حدثنا أحمد بن محمد'
+// Output:
+// {
+//   content: 'حدثنا أحمد بن محمد',
+//   meta: { phrase: 'حدثنا' }
+// }
+
+// Input: 'أخبرنا عمر'
+// Output:
+// {
+//   content: 'أخبرنا عمر',
+//   meta: { phrase: 'أخبرنا' }
+// }
+```
+
+## Named Captures in Raw Regex
+
+Raw `regex` patterns support named groups:
+
+```typescript
+const segments = segmentPages(pages, {
+  rules: [{
+    regex: '^(?<num>[٠-٩]+)\\s+[أ-ي\\s]+:\\s*(.+)'
+  }]
+});
+
+// Input: '٢٩ خ سي: أحمد بن حميد'
+// Output:
+// {
+//   content: 'أحمد بن حميد',  (from anonymous group (.+))
+//   meta: { num: '٢٩' }        (from named group (?<num>...))
+// }
+```
+
+<Tabs>
+  <Tab title="Named Groups">
+    Use `(?<name>...)` syntax for metadata extraction:
+
+    ```typescript
+    { regex: '^(?<num>[٠-٩]+) - ' }
+    // meta.num = matched number
+    ```
+  </Tab>
+  <Tab title="Anonymous Groups">
+    Use `(...)` for content extraction:
+
+    ```typescript
+    { regex: '^[٠-٩]+ - (.+)' }
+    // content = matched text from (.+)
+    ```
+  </Tab>
+</Tabs>
+
+## Combining with Static Metadata
+
+Merge captured metadata with static fields:
+
+```typescript
+const segments = segmentPages(pages, {
+  rules: [{
+    lineStartsAfter: ['{{raqms:hadithNum}} {{dash}} '],
+    split: 'at',
+    meta: { 
+      type: 'hadith',
+      collection: 'Bukhari'
+    }
+  }]
+});
+
+// Output:
+// {
+//   meta: {
+//     type: 'hadith',
+//     collection: 'Bukhari',
+//     hadithNum: '٦٦٩٦'  // Captured from pattern
+//   }
+// }
+```
+
+## Data Migration Use Case
+
+Extract metadata from pre-segmented data without further splitting:
+
+```typescript
+const excerpts = [
+  { nass: '٧٠١٦ - ١ - ١ - فَقَصَّتْهَا حَفْصَةُ', id: 1 },
+  { nass: '٧٠١٧ (أ) - بَابُ الْقَيْدِ', id: 2 },
+  { nass: 'باب الصلاة - الفصل الأول', id: 3 },
+];
+
+const pages = excerpts.map(e => ({ content: e.nass, id: e.id }));
+
+const result = segmentPages(pages, {
+  maxPages: 0,  // CRITICAL: Guarantees each page stays isolated
+  rules: [
+    // Extract triple numbers
+    {
+      lineStartsAfter: ['{{raqms:num}} {{dash}} {{raqms:num2}} {{dash}} {{raqms:num3}} '],
+    },
+    // Extract number + indicator
+    {
+      lineStartsAfter: ['{{raqms:num}} ({{harf:indicator}}) {{dash}} '],
+    },
+    // Mark chapters
+    {
+      fuzzy: true,
+      lineStartsWith: ['{{bab}} '],
+      meta: { type: 'Chapter' },
+    },
+  ],
+});
+
+// Segment 0: { content: 'فَقَصَّتْهَا حَفْصَةُ', meta: { num: '٧٠١٦', num2: '١', num3: '١' } }
+// Segment 1: { content: 'بَابُ الْقَيْدِ', meta: { num: '٧٠١٧', indicator: 'أ' } }
+// Segment 2: { content: 'باب الصلاة - الفصل الأول', meta: { type: 'Chapter' } }
+```
+
+<Steps>
+  <Step title="Set maxPages: 0">
+    Ensures 1:1 mapping - each input page becomes exactly one output segment.
+  </Step>
+  <Step title="Use lineStartsAfter">
+    Automatically removes matched prefixes, leaving only clean content.
+  </Step>
+  <Step title="Add Named Captures">
+    Extract fields into `meta` object for structured data.
+  </Step>
+</Steps>
+
+## Token Mapping Utilities
+
+For building UIs that let users define captures:
+
+```typescript
+import { applyTokenMappings, stripTokenMappings } from 'flappa-doormal';
+
+// 1. Apply user-defined mappings
+const template = '{{raqms}} {{dash}}';
+const mappings = [{ token: 'raqms', name: 'num' }];
+
+const withCaptures = applyTokenMappings(template, mappings);
+// Result: '{{raqms:num}} {{dash}}'
+
+// 2. Strip captures to get canonical pattern
+const raw = stripTokenMappings(withCaptures);
+// Result: '{{raqms}} {{dash}}'
+```
+
+## Type-Safe Constants
+
+Use token constants for better IDE support:
+
+```typescript
+import { Token, withCapture } from 'flappa-doormal';
+
+// Instead of:
+{ lineStartsAfter: ['{{raqms:hadithNum}} {{dash}} '] }
+
+// Use:
+const pattern = withCapture(Token.RAQMS, 'hadithNum') + ' ' + Token.DASH + ' ';
+{ lineStartsAfter: [pattern] }
+// Result: '{{raqms:hadithNum}} {{dash}} '
+```
+
+Available constants:
+- `Token.RAQMS`, `Token.NUMS` (numbers)
+- `Token.KITAB`, `Token.BAB` (structure)
+- `Token.NAQL` (narrator phrases)
+- `Token.DASH`, `Token.TARQIM` (punctuation)
+- `Token.HARF`, `Token.RUMUZ` (letters/codes)
+- And more...
+
+## Validation
+
+Validate your named capture patterns before running:
+
+```typescript
+import { validateRules, formatValidationReport } from 'flappa-doormal';
+
+const issues = validateRules([
+  { lineStartsAfter: ['raqms:num'] },       // ❌ Missing {{}}
+  { lineStartsWith: ['{{unknown}}'] },      // ❌ Unknown token
+  { lineStartsAfter: ['{{raqms:num}}'] }    // ✅ Valid
+]);
+
+if (issues.length > 0) {
+  const errors = formatValidationReport(issues);
+  console.error(errors);
+}
+```
+
+## Debug Metadata
+
+Enable debug mode to see which pattern captured each field:
+
+```typescript
+const segments = segmentPages(pages, {
+  rules: [...],
+  debug: true
+});
+
+segments.forEach(seg => {
+  if (seg.meta?._flappa?.rule) {
+    console.log('Captured by rule:', seg.meta._flappa.rule);
+    // { index: 0, patternType: 'lineStartsAfter', word: '{{raqms:num}} {{dash}} ' }
+  }
+  console.log('Extracted metadata:', seg.meta);
+});
+```
+
+## Best Practices
+
+<AccordionGroup>
+  <Accordion title="Use Descriptive Names">
+    Choose clear, semantic names for captures:
+
+    ```typescript
+    // ✅ Good
+    '{{raqms:hadithNum}} {{dash}} '
+    '{{raqms:volumeNum}}/{{raqms:pageNum}}'
+
+    // ❌ Bad
+    '{{raqms:x}} {{dash}} '
+    '{{raqms:n1}}/{{raqms:n2}}'
+    ```
+  </Accordion>
+  <Accordion title="Keep Names Consistent">
+    Use the same field names across different rules:
+
+    ```typescript
+    rules: [
+      { lineStartsAfter: ['{{raqms:num}} {{dash}} '], meta: { type: 'hadith' } },
+      { lineStartsAfter: ['{{nums:num}} {{dash}} '], meta: { type: 'hadith' } }
+    ]
+    // Both use 'num' for consistency
+    ```
+  </Accordion>
+  <Accordion title="Test Capture Patterns">
+    Before processing a full book, test on sample data:
+
+    ```typescript
+    const testPages = pages.slice(0, 10);
+    const testSegments = segmentPages(testPages, { rules: [...], debug: true });
+    
+    // Inspect captured metadata
+    testSegments.forEach(seg => console.log(seg.meta));
+    ```
+  </Accordion>
+  <Accordion title="Document Capture Schema">
+    Document what fields your rules extract:
+
+    ```typescript
+    /**
+     * Metadata schema:
+     * - hadithNum: Arabic-Indic hadith number (e.g., '٦٦٩٦')
+     * - vol: Volume number
+     * - page: Page number within volume
+     * - indicator: Letter indicator (أ، ب، etc.)
+     */
+    const rules = [...];
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Segmenting Hadith" icon="book" href="/guides/segmenting-hadith">
+    Apply metadata extraction to hadith collections
+  </Card>
+  <Card title="Pattern Discovery" icon="magnifying-glass" href="/guides/pattern-discovery">
+    Discover patterns to capture
+  </Card>
+  <Card title="Validation" icon="check" href="/guides/validation">
+    Validate captured metadata is correct
+  </Card>
+</CardGroup>

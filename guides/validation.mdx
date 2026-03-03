@@ -1,0 +1,447 @@
+---
+title: Segment Validation
+description: Validate segmentation output using validateSegments and validateRules for quality assurance
+---
+
+## Overview
+
+flappa-doormal provides two validation tools:
+- `validateRules()`: Check rule patterns for syntax errors before segmentation
+- `validateSegments()`: Verify segmentation output matches expectations
+
+## Rule Validation
+
+Validate rule patterns before running segmentation to catch typos and syntax errors:
+
+```typescript
+import { validateRules, formatValidationReport } from 'flappa-doormal';
+
+const issues = validateRules([
+  { lineStartsAfter: ['raqms:num'] },       // ❌ Missing {{}}
+  { lineStartsWith: ['{{unknown}}'] },      // ❌ Unknown token
+  { lineStartsAfter: ['## (rumuz:rumuz)'] } // ❌ Typo - should be {{rumuz:rumuz}}
+]);
+
+if (issues.length > 0) {
+  const errors = formatValidationReport(issues);
+  console.error(errors);
+  // [
+  //   'Rule 1, lineStartsAfter: Missing {{}} around token "raqms:num"',
+  //   'Rule 2, lineStartsWith: Unknown token "{{unknown}}"',
+  //   ...
+  // ]
+}
+```
+
+### Validation Checks
+
+<AccordionGroup>
+  <Accordion title="Missing Braces">
+    Detects token names without `{{}}`:
+
+    ```typescript
+    // ❌ Detected
+    { lineStartsAfter: ['raqms:num'] }
+
+    // ✅ Correct
+    { lineStartsAfter: ['{{raqms:num}}'] }
+    ```
+  </Accordion>
+  <Accordion title="Unknown Tokens">
+    Flags tokens that don't exist:
+
+    ```typescript
+    // ❌ Detected
+    { lineStartsWith: ['{{nonexistent}}'] }
+
+    // ✅ Correct
+    { lineStartsWith: ['{{raqms}}'] }
+    ```
+  </Accordion>
+  <Accordion title="Duplicate Patterns">
+    Finds duplicate patterns within the same rule:
+
+    ```typescript
+    // ❌ Detected
+    { lineStartsWith: ['{{bab}}', '{{kitab}}', '{{bab}}'] }
+
+    // ✅ Correct
+    { lineStartsWith: ['{{bab}}', '{{kitab}}'] }
+    ```
+  </Accordion>
+</AccordionGroup>
+
+### Issue Structure
+
+```typescript
+type ValidationIssue = {
+  ruleIndex: number;
+  patternField: 'lineStartsWith' | 'lineStartsAfter' | ...;
+  patternIndex: number;
+  type: 'missing_braces' | 'unknown_token' | 'duplicate';
+  value: string;
+  message: string;
+};
+```
+
+## Segment Validation
+
+Validate segmentation output to detect page attribution issues and `maxPages` violations:
+
+```typescript
+import { segmentPages, validateSegments } from 'flappa-doormal';
+
+const segments = segmentPages(pages, { rules, maxPages: 0 });
+const report = validateSegments(pages, { rules, maxPages: 0 }, segments);
+
+if (!report.ok) {
+  console.log(report.summary);
+  // {
+  //   segmentCount: 150,
+  //   pageCount: 150,
+  //   issues: 2,
+  //   errors: 2,
+  //   warnings: 0
+  // }
+
+  report.issues.forEach(issue => {
+    console.log(`[${issue.severity}] ${issue.type}:`, issue.evidence);
+  });
+}
+```
+
+### Validation Report Structure
+
+```typescript
+type SegmentValidationReport = {
+  ok: boolean;
+  summary: {
+    segmentCount: number;
+    pageCount: number;
+    issues: number;
+    errors: number;
+    warnings: number;
+  };
+  issues: SegmentValidationIssue[];
+};
+```
+
+### Issue Types
+
+<Tabs>
+  <Tab title="max_pages_violation">
+    Segment spans more pages than allowed:
+
+    ```json
+    {
+      "type": "max_pages_violation",
+      "severity": "error",
+      "segmentIndex": 42,
+      "segment": {
+        "from": 100,
+        "to": 103,
+        "contentPreview": "حدثنا أحمد..."
+      },
+      "expected": { "maxPages": 2 },
+      "actual": { "from": 100, "to": 103 },
+      "evidence": "Segment spans 4 pages (from=100, to=103) but maxPages=2.",
+      "hint": "Check maxPages windowing in breakpoint-processor.ts"
+    }
+    ```
+  </Tab>
+  <Tab title="page_attribution_mismatch">
+    Content matched a different page than `segment.from`:
+
+    ```json
+    {
+      "type": "page_attribution_mismatch",
+      "severity": "error",
+      "segmentIndex": 15,
+      "segment": {
+        "from": 4,
+        "contentPreview": "النص الأول..."
+      },
+      "expected": { "from": 5 },
+      "actual": { "from": 4 },
+      "pageContext": {
+        "pageId": 5,
+        "pagePreview": "النص الأول...",
+        "matchIndex": 120
+      },
+      "evidence": "Content found in page 5, but segment.from=4.",
+      "hint": "Check buildBoundaryPositions() and findPageStartNearExpectedBoundary()"
+    }
+    ```
+  </Tab>
+  <Tab title="content_not_found">
+    Segment content not found in any page:
+
+    ```json
+    {
+      "type": "content_not_found",
+      "severity": "error",
+      "segmentIndex": 8,
+      "segment": {
+        "from": 10,
+        "contentPreview": "Unknown text..."
+      },
+      "evidence": "Segment content not found in any page content.",
+      "hint": "Check preprocessing options, joiner settings, or whitespace normalization."
+    }
+    ```
+  </Tab>
+  <Tab title="page_not_found">
+    Segment references a page ID that doesn't exist:
+
+    ```json
+    {
+      "type": "page_not_found",
+      "severity": "error",
+      "segmentIndex": 5,
+      "segment": {
+        "from": 999,
+        "contentPreview": "..."
+      },
+      "evidence": "Segment.from=999 does not exist in input pages.",
+      "hint": "Check page IDs passed into segmentPages() and validateSegments()."
+    }
+    ```
+  </Tab>
+</Tabs>
+
+### Using Hints for Debugging
+
+Each issue includes a `hint` pointing to likely code paths:
+
+| Hint | Where to Look |
+|------|---------------|
+| `Check maxPages windowing in breakpoint-processor.ts` | Breakpoint window calculation |
+| `Check buildBoundaryPositions()` | Page boundary offset calculation |
+| `Check preprocessing options` | Text normalization settings |
+| `Check page IDs passed into segmentPages()` | Input data validation |
+
+## Validation Options
+
+```typescript
+type ValidationOptions = {
+  /**
+   * Threshold for short segment content (characters).
+   * Segments shorter than this trigger a full-document search fallback.
+   * @default 500
+   */
+  fullSearchThreshold?: number;
+};
+
+const report = validateSegments(
+  pages,
+  options,
+  segments,
+  { fullSearchThreshold: 1000 }
+);
+```
+
+<Note>
+Short segments (< 500 chars by default) trigger a full-document search fallback if not found in the expected window. This handles edge cases with repeated content or small segments.
+</Note>
+
+## Preprocessing Consistency
+
+<Warning>
+**Critical**: Pass the same `preprocess` options to both `segmentPages()` and `validateSegments()`.
+</Warning>
+
+```typescript
+const options = {
+  preprocess: ['removeZeroWidth', 'condenseEllipsis'],
+  rules: [...],
+  maxPages: 2
+};
+
+const segments = segmentPages(pages, options);
+const report = validateSegments(pages, options, segments);
+// ✅ Correct: same preprocessing
+
+// ❌ Wrong: different preprocessing
+const badReport = validateSegments(
+  pages,
+  { rules: [...], maxPages: 2 },  // Missing preprocess!
+  segments
+);
+// Will report false positives (content_not_found)
+```
+
+## Integration with CI/CD
+
+Validate segmentation in automated tests:
+
+```typescript
+import { segmentPages, validateSegments } from 'flappa-doormal';
+import { describe, it, expect } from 'bun:test';
+
+describe('Hadith Segmentation', () => {
+  it('should produce valid segments', () => {
+    const pages = loadTestPages();
+    const options = {
+      rules: [...],
+      maxPages: 2
+    };
+
+    const segments = segmentPages(pages, options);
+    const report = validateSegments(pages, options, segments);
+
+    expect(report.ok).toBe(true);
+    expect(report.summary.errors).toBe(0);
+
+    if (!report.ok) {
+      console.error('Validation issues:', report.issues);
+    }
+  });
+});
+```
+
+## Regression Testing
+
+Capture validation reports for regression testing:
+
+```typescript
+import fs from 'fs';
+
+const segments = segmentPages(pages, options);
+const report = validateSegments(pages, options, segments);
+
+// Save baseline
+fs.writeFileSync(
+  'baseline-validation.json',
+  JSON.stringify(report, null, 2)
+);
+
+// Compare on future runs
+const baseline = JSON.parse(fs.readFileSync('baseline-validation.json', 'utf-8'));
+expect(report.summary).toEqual(baseline.summary);
+```
+
+## Debugging Validation Failures
+
+<Steps>
+  <Step title="Check Issue Type">
+    Use `issue.type` to understand the category of failure.
+  </Step>
+  <Step title="Read Evidence">
+    The `evidence` field describes what went wrong.
+  </Step>
+  <Step title="Follow Hint">
+    The `hint` field points to likely code paths or configuration issues.
+  </Step>
+  <Step title="Inspect Page Context">
+    For attribution mismatches, check `pageContext` to see where content was actually found.
+  </Step>
+  <Step title="Verify Preprocessing">
+    Ensure `preprocess` options match between `segmentPages()` and `validateSegments()`.
+  </Step>
+</Steps>
+
+### Example: Debugging Attribution Mismatch
+
+```typescript
+if (!report.ok) {
+  const mismatch = report.issues.find(i => i.type === 'page_attribution_mismatch');
+  
+  if (mismatch) {
+    console.log('Segment says from:', mismatch.segment.from);
+    console.log('Content found in:', mismatch.pageContext?.pageId);
+    console.log('Content preview:', mismatch.segment.contentPreview);
+    console.log('Page content:', mismatch.pageContext?.pagePreview);
+    console.log('Match position:', mismatch.pageContext?.matchIndex);
+  }
+}
+```
+
+## Performance
+
+Validation performance scales with:
+- Number of segments
+- Total page content size
+- Segment content length
+
+For a typical book:
+- 1000 segments, 500 pages: ~100-200ms
+- 5000 segments, 2000 pages: ~500-1000ms
+
+<Note>
+Validation uses binary search and optimized string matching for O(log n) page lookups.
+</Note>
+
+## Best Practices
+
+<AccordionGroup>
+  <Accordion title="Always Validate Rules First">
+    Run `validateRules()` before attempting segmentation:
+
+    ```typescript
+    const ruleIssues = validateRules(rules);
+    if (ruleIssues.length > 0) {
+      console.error('Fix rule issues first:', formatValidationReport(ruleIssues));
+      return;
+    }
+
+    const segments = segmentPages(pages, { rules });
+    ```
+  </Accordion>
+  <Accordion title="Validate Sample Before Full Book">
+    Test on a small subset first:
+
+    ```typescript
+    const samplePages = pages.slice(0, 50);
+    const sampleSegments = segmentPages(samplePages, options);
+    const sampleReport = validateSegments(samplePages, options, sampleSegments);
+
+    if (!sampleReport.ok) {
+      console.error('Sample validation failed. Fix before processing full book.');
+    }
+    ```
+  </Accordion>
+  <Accordion title="Use Validation in Development Workflow">
+    Add validation to your development loop:
+
+    1. Write/modify rules
+    2. Run `validateRules()`
+    3. Run segmentation on sample
+    4. Run `validateSegments()` on sample
+    5. Iterate if issues found
+    6. Process full book
+  </Accordion>
+  <Accordion title="Log Validation Reports">
+    Keep validation reports for debugging:
+
+    ```typescript
+    const report = validateSegments(pages, options, segments);
+    
+    fs.writeFileSync(
+      `validation-${new Date().toISOString()}.json`,
+      JSON.stringify(report, null, 2)
+    );
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Known Issues
+
+<Warning>
+**Binary Search Gap (Theoretical)**: `findBoundaryIdForOffset` returns `undefined` if the search offset falls exactly on a joiner character (e.g., space/newline between pages). This is mathematically correct but may cause validation errors if a segment consists only of such a gap.
+
+This is accepted behavior with a documented test case.
+</Warning>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Segmenting Hadith" icon="book" href="/guides/segmenting-hadith">
+    Apply validation to hadith segmentation
+  </Card>
+  <Card title="Breakpoints" icon="scissors" href="/guides/breakpoints">
+    Validate breakpoint behavior
+  </Card>
+  <Card title="Pattern Discovery" icon="magnifying-glass" href="/guides/pattern-discovery">
+    Validate discovered patterns
+  </Card>
+</CardGroup>

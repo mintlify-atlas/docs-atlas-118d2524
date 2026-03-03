@@ -1,0 +1,314 @@
+---
+title: validateRules
+description: Validate split rule patterns for common syntax errors and typos
+---
+
+## Function Signatures
+
+```typescript
+function validateRules(rules: SplitRule[]): (RuleValidationResult | undefined)[]
+
+function formatValidationReport(results: (RuleValidationResult | undefined)[]): string[]
+```
+
+## Description
+
+### validateRules
+
+Validates an array of split rules for common pattern issues before segmentation. Detects:
+
+- **Missing braces**: Token names without `{{}}` (e.g., `raqms:num` instead of `{{raqms:num}}`)
+- **Unknown tokens**: Token names inside `{{}}` that don't exist (e.g., `{{nonexistent}}`)
+- **Duplicate patterns**: Same pattern appearing multiple times in a single rule
+- **Empty patterns**: Patterns with no content or only whitespace
+
+Validation helps catch typos and configuration errors early, before rules are compiled into regex patterns.
+
+### formatValidationReport
+
+Formats validation results into human-readable error messages suitable for displaying in UIs or logs.
+
+## Parameters
+
+### validateRules
+
+<ParamField path="rules" type="SplitRule[]" required>
+  Array of split rules to validate. Checks patterns in `lineStartsWith`, `lineStartsAfter`, `lineEndsWith`, and `template` fields.
+</ParamField>
+
+### formatValidationReport
+
+<ParamField path="results" type="(RuleValidationResult | undefined)[]" required>
+  Array returned by `validateRules()`. Each element corresponds to a rule in the input array.
+</ParamField>
+
+## Return Types
+
+### validateRules Return
+
+<ResponseField name="RuleValidationResult[]" type="array">
+  Array parallel to input rules. Each element is either:
+  
+  - `undefined` if the rule has no issues
+  - `RuleValidationResult` object with issues keyed by pattern type
+  
+  <ResponseField name="lineStartsWith" type="(ValidationIssue | undefined)[]">
+    Issues for each pattern in the `lineStartsWith` array. Array indices match the pattern array.
+  </ResponseField>
+  
+  <ResponseField name="lineStartsAfter" type="(ValidationIssue | undefined)[]">
+    Issues for each pattern in the `lineStartsAfter` array
+  </ResponseField>
+  
+  <ResponseField name="lineEndsWith" type="(ValidationIssue | undefined)[]">
+    Issues for each pattern in the `lineEndsWith` array
+  </ResponseField>
+  
+  <ResponseField name="template" type="ValidationIssue">
+    Issue for the `template` pattern (single value, not array)
+  </ResponseField>
+</ResponseField>
+
+### ValidationIssue Object
+
+<ResponseField name="ValidationIssue" type="object">
+  <ResponseField name="type" type="ValidationIssueType" required>
+    Type of issue: `'missing_braces'`, `'unknown_token'`, `'duplicate'`, or `'empty_pattern'`
+  </ResponseField>
+  
+  <ResponseField name="message" type="string" required>
+    Human-readable description of the issue
+  </ResponseField>
+  
+  <ResponseField name="suggestion" type="string">
+    Suggested fix for the issue (when available)
+  </ResponseField>
+  
+  <ResponseField name="token" type="string">
+    Token name involved (for `unknown_token` and `missing_braces` types)
+  </ResponseField>
+  
+  <ResponseField name="pattern" type="string">
+    The specific pattern involved (for `duplicate` type)
+  </ResponseField>
+</ResponseField>
+
+### formatValidationReport Return
+
+<ResponseField name="string[]" type="array">
+  Array of formatted error messages. Each message includes:
+  
+  - Rule index (1-based)
+  - Pattern type (e.g., "lineStartsWith")
+  - Issue description
+  
+  Example: `"Rule 1, lineStartsWith: Missing {{}} around token \"raqms\""`
+</ResponseField>
+
+## Usage Examples
+
+### Basic Validation
+
+```typescript
+import { validateRules, formatValidationReport } from 'flappa-doormal';
+
+const rules = [
+  { lineStartsWith: ['{{basmalah}}'] },  // OK
+  { lineStartsWith: ['raqms:num'] },     // Missing braces
+  { lineStartsWith: ['{{unknown}}'] },   // Unknown token
+];
+
+const results = validateRules(rules);
+// results[0]: undefined (no issues)
+// results[1]: { lineStartsWith: [{ type: 'missing_braces', token: 'raqms', ... }] }
+// results[2]: { lineStartsWith: [{ type: 'unknown_token', token: 'unknown', ... }] }
+
+const errors = formatValidationReport(results);
+// [
+//   'Rule 2, lineStartsWith: Missing {{}} around token "raqms"',
+//   'Rule 3, lineStartsWith: Unknown token "{{unknown}}"'
+// ]
+```
+
+### Displaying in UI
+
+```typescript
+const rules = getUserRules();  // Get rules from form input
+const results = validateRules(rules);
+
+if (results.some(r => r !== undefined)) {
+  const errors = formatValidationReport(results);
+  
+  // Show errors to user
+  errors.forEach(error => {
+    console.error(error);
+    // Or display in UI error panel
+  });
+  
+  return;  // Don't proceed with segmentation
+}
+
+// Rules are valid, proceed
+segmentPages(pages, { rules });
+```
+
+### Checking Specific Issues
+
+```typescript
+const results = validateRules(rules);
+
+results.forEach((result, i) => {
+  if (!result) return;
+  
+  // Check for missing braces in lineStartsWith
+  result.lineStartsWith?.forEach((issue, patternIdx) => {
+    if (issue?.type === 'missing_braces') {
+      console.log(
+        `Rule ${i}: Pattern ${patternIdx} is missing braces around "${issue.token}"`
+      );
+      console.log(`Suggestion: ${issue.suggestion}`);
+    }
+  });
+  
+  // Check template field
+  if (result.template?.type === 'unknown_token') {
+    console.log(`Rule ${i}: Unknown token in template: {{${result.template.token}}}`);
+  }
+});
+```
+
+### Duplicate Detection
+
+```typescript
+const rules = [
+  { 
+    lineStartsWith: [
+      '{{basmalah}}',
+      '{{bab}}',
+      '{{basmalah}}'  // Duplicate!
+    ]
+  }
+];
+
+const results = validateRules(rules);
+const errors = formatValidationReport(results);
+// ['Rule 1, lineStartsWith: Duplicate pattern "{{basmalah}}"']
+```
+
+### Empty Pattern Detection
+
+```typescript
+const rules = [
+  { lineStartsWith: ['{{bab}}', '', '{{kitab}}'] },  // Empty string
+  { template: '   ' }  // Whitespace only
+];
+
+const results = validateRules(rules);
+const errors = formatValidationReport(results);
+// [
+//   'Rule 1, lineStartsWith: Empty pattern is not allowed',
+//   'Rule 2, template: Empty pattern is not allowed'
+// ]
+```
+
+### Pre-flight Check
+
+```typescript
+function segmentWithValidation(pages, options) {
+  const results = validateRules(options.rules);
+  
+  const hasErrors = results.some(r => r !== undefined);
+  if (hasErrors) {
+    const errors = formatValidationReport(results);
+    throw new Error(
+      `Invalid rules:\n${errors.join('\n')}`
+    );
+  }
+  
+  return segmentPages(pages, options);
+}
+```
+
+## Validation Issue Types
+
+### missing_braces
+
+Token name appears without `{{}}` braces:
+
+```typescript
+// Invalid
+{ lineStartsWith: ['raqms:num'] }
+
+// Valid
+{ lineStartsWith: ['{{raqms:num}}'] }
+```
+
+The validator detects known token names (like `raqms`, `bab`, `basmalah`) that appear without braces and suggests the correct syntax.
+
+### unknown_token
+
+Token name inside `{{}}` doesn't exist:
+
+```typescript
+// Invalid
+{ lineStartsWith: ['{{nonexistent}}'] }
+
+// Valid (use existing tokens)
+{ lineStartsWith: ['{{raqms}}'] }
+```
+
+The error message includes a sample of available tokens to help fix the typo.
+
+### duplicate
+
+Same pattern appears multiple times in one rule:
+
+```typescript
+// Invalid
+{ lineStartsWith: ['{{bab}}', '{{kitab}}', '{{bab}}'] }
+
+// Valid
+{ lineStartsWith: ['{{bab}}', '{{kitab}}'] }
+```
+
+### empty_pattern
+
+Pattern is empty or contains only whitespace:
+
+```typescript
+// Invalid
+{ lineStartsWith: ['{{bab}}', '', '{{kitab}}'] }
+{ template: '   ' }
+
+// Valid
+{ lineStartsWith: ['{{bab}}', '{{kitab}}'] }
+{ template: '{{raqms}} {{dash}}' }
+```
+
+## Best Practices
+
+1. **Validate before segmentation**: Always call `validateRules()` before passing rules to `segmentPages()`
+2. **Show formatted errors**: Use `formatValidationReport()` to generate user-friendly error messages
+3. **Validate on change**: In UIs, validate rules as users type to provide immediate feedback
+4. **Check return carefully**: The result array is parallel to input - `undefined` means no issues for that rule
+5. **Handle all issue types**: Check for all issue types when processing results programmatically
+
+## Known Tokens
+
+The validator knows about these built-in tokens:
+
+`tarqim`, `basmalah`, `bab`, `fasl`, `kitab`, `naql`, `raqm`, `raqms`, `num`, `nums`, `dash`, `harf`, `harfs`, `rumuz`, `bullet`, `newline`, `numbered`, `hr`
+
+See the [Tokens Reference](/reference/tokens) for complete documentation.
+
+## Limitations
+
+- **Does not validate regex syntax**: Raw `regex` field patterns are not checked for valid regex syntax
+- **Does not check semantic correctness**: A syntactically valid pattern may still not match your intended content
+- **Template-only**: Only validates `lineStartsWith`, `lineStartsAfter`, `lineEndsWith`, and `template` fields (not raw `regex`)
+
+## Related Functions
+
+- [`optimizeRules`](/api/optimize-rules) - Merge and optimize rules after validation
+- [`segmentPages`](/api/segment-pages) - Main segmentation function that uses validated rules
+- [Token Reference](/reference/tokens) - Available tokens for patterns

@@ -1,0 +1,343 @@
+---
+title: 'Recovery Utilities'
+description: 'Functions for recovering markers stripped by lineStartsAfter'
+---
+
+Recovery utilities help when `lineStartsAfter` was used by mistake instead of `lineStartsWith`. The `lineStartsAfter` pattern strips matched markers from segment content, which can be undesirable for certain use cases.
+
+These functions deterministically recover the stripped markers by re-running segmentation with selected rules converted to `lineStartsWith`, then merging recovered content back into the original segments.
+
+## recoverMistakenLineStartsAfterMarkers
+
+Recovers markers for a single segmentation run.
+
+<ParamField path="pages" type="Page[]" required>
+  Original pages array passed to `segmentPages()`
+</ParamField>
+
+<ParamField path="segments" type="Segment[]" required>
+  Segments produced by `segmentPages()` with mistaken `lineStartsAfter` rules
+</ParamField>
+
+<ParamField path="options" type="SegmentationOptions" required>
+  Original segmentation options containing the mistaken rules
+</ParamField>
+
+<ParamField path="selector" type="MarkerRecoverySelector" required>
+  Identifies which rules to convert from `lineStartsAfter` to `lineStartsWith`.
+  See [Selector Types](#selector-types) below.
+</ParamField>
+
+<ParamField path="opts.mode" type="'rerun_only' | 'best_effort_then_rerun'" default="'rerun_only'">
+  Recovery strategy:
+  - `'rerun_only'`: Pure rerun approach (deterministic)
+  - `'best_effort_then_rerun'`: Try anchor-based recovery first, then rerun for unresolved segments
+</ParamField>
+
+<ParamField path="opts.normalizeCompare" type="'none' | 'whitespace' | 'whitespace_and_nfkc'" default="'whitespace'">
+  Text normalization mode for alignment during rerun:
+  - `'none'`: Exact string matching
+  - `'whitespace'`: Collapse whitespace and normalize line endings
+  - `'whitespace_and_nfkc'`: Apply NFKC Unicode normalization plus whitespace normalization
+</ParamField>
+
+<ResponseField name="segments" type="Segment[]">
+  Recovered segments with markers prepended to content
+</ResponseField>
+
+<ResponseField name="report" type="MarkerRecoveryReport">
+  Detailed recovery report with statistics and per-segment status
+</ResponseField>
+
+### Example
+
+```typescript
+import { 
+  segmentPages, 
+  recoverMistakenLineStartsAfterMarkers 
+} from 'flappa-doormal';
+
+const options = {
+  rules: [
+    { lineStartsAfter: ['{{raqms}} {{dash}} '], meta: { type: 'hadith' } },
+    { lineStartsAfter: ['{{bab}}'], meta: { type: 'chapter' } },
+  ]
+};
+
+const segments = segmentPages(pages, options);
+
+// Recover markers from rule 0 (hadith numbers)
+const { segments: recovered, report } = recoverMistakenLineStartsAfterMarkers(
+  pages,
+  segments,
+  options,
+  { type: 'rule_indices', indices: [0] },
+  { mode: 'rerun_only' }
+);
+
+console.log(report.summary);
+// { mode: 'rerun_only', recovered: 42, unchanged: 3, unresolved: 0, totalSegments: 45 }
+```
+
+## recoverMistakenMarkersForRuns
+
+Recovers markers across multiple independent segmentation runs (e.g., different books with different rule sets).
+
+<ParamField path="runs" type="MarkerRecoveryRun[]" required>
+  Array of recovery runs, each containing:
+  - `options`: Segmentation options for this run
+  - `pages`: Pages for this run
+  - `segments`: Segments produced by `segmentPages()`
+  - `selector`: Rule selector for this run
+</ParamField>
+
+<ParamField path="opts.mode" type="'rerun_only' | 'best_effort_then_rerun'" default="'rerun_only'">
+  Recovery strategy (same as single run)
+</ParamField>
+
+<ParamField path="opts.normalizeCompare" type="'none' | 'whitespace' | 'whitespace_and_nfkc'" default="'whitespace'">
+  Text normalization mode (same as single run)
+</ParamField>
+
+<ResponseField name="segments" type="Segment[]">
+  All recovered segments concatenated across runs
+</ResponseField>
+
+<ResponseField name="report" type="MarkerRecoveryReport">
+  Combined recovery report with per-run statistics in `report.byRun`
+</ResponseField>
+
+### Example
+
+```typescript
+import { recoverMistakenMarkersForRuns } from 'flappa-doormal';
+
+const { segments, report } = recoverMistakenMarkersForRuns(
+  [
+    {
+      options: bukhariOptions,
+      pages: bukhariPages,
+      segments: bukhariSegments,
+      selector: { type: 'rule_indices', indices: [0] },
+    },
+    {
+      options: muslimOptions,
+      pages: muslimPages,
+      segments: muslimSegments,
+      selector: { type: 'lineStartsAfter_patterns', patterns: ['{{raqms}} {{dash}}'] },
+    },
+  ],
+  { mode: 'rerun_only' }
+);
+
+console.log(report.byRun);
+// [{ runIndex: 0, recovered: 42, unresolved: 0, totalSegments: 45 }, ...]
+```
+
+## Selector Types
+
+Selectors identify which `lineStartsAfter` rules to convert:
+
+### rule_indices
+
+Select rules by their index in the `rules` array.
+
+```typescript
+{
+  type: 'rule_indices',
+  indices: [0, 2, 5]  // Convert rules at indices 0, 2, and 5
+}
+```
+
+### lineStartsAfter_patterns
+
+Select rules by matching their `lineStartsAfter` patterns.
+
+<ParamField path="patterns" type="string[]" required>
+  Patterns to match against rule `lineStartsAfter` arrays
+</ParamField>
+
+<ParamField path="match" type="'exact' | 'normalized'" default="'exact'">
+  Matching mode:
+  - `'exact'`: Exact string equality
+  - `'normalized'`: Whitespace and NFKC normalization before comparison
+</ParamField>
+
+```typescript
+{
+  type: 'lineStartsAfter_patterns',
+  patterns: ['{{raqms}} {{dash}} ', '{{bab}}'],
+  match: 'normalized'
+}
+```
+
+### predicate
+
+Select rules using a custom predicate function.
+
+```typescript
+{
+  type: 'predicate',
+  predicate: (rule, index) => {
+    // Convert all hadith rules
+    return 'lineStartsAfter' in rule && rule.meta?.type === 'hadith';
+  }
+}
+```
+
+## Recovery Report
+
+The `MarkerRecoveryReport` provides detailed information about the recovery process:
+
+### Summary
+
+```typescript
+report.summary = {
+  mode: 'rerun_only',
+  recovered: 42,     // Segments with markers successfully recovered
+  unchanged: 3,      // Segments that already had markers (idempotent)
+  unresolved: 0,     // Segments where recovery failed
+  totalSegments: 45
+};
+```
+
+### By-Run Statistics (multi-run only)
+
+```typescript
+report.byRun = [
+  { runIndex: 0, recovered: 20, unresolved: 0, totalSegments: 22 },
+  { runIndex: 1, recovered: 22, unresolved: 0, totalSegments: 23 },
+];
+```
+
+### Per-Segment Details
+
+```typescript
+report.details = [
+  {
+    segmentIndex: 0,
+    from: 1,
+    to: 1,
+    status: 'recovered',
+    strategy: 'rerun',
+    originalStartPreview: 'عن أبي هريرة...',
+    recoveredStartPreview: '٦٦٩٦ - عن أبي هريرة...',
+    recoveredPrefixPreview: '٦٦٩٦ - '
+  },
+  // ...
+];
+```
+
+#### Status Values
+
+- `'recovered'`: Marker successfully prepended
+- `'skipped_idempotent'`: Content already starts with the marker
+- `'unchanged'`: No recovery attempted (selector didn't match)
+- `'unresolved_alignment'`: Rerun alignment failed (ambiguous match)
+- `'unresolved_selector'`: Selector didn't resolve to any rules
+
+#### Strategy Values
+
+- `'rerun'`: Recovered via deterministic rerun
+- `'stage1'`: Recovered via best-effort anchor-based approach
+- `'none'`: No recovery attempted
+
+### Errors and Warnings
+
+```typescript
+report.errors = [
+  'Selector index out of range: 10'
+];
+
+report.warnings = [
+  'Pattern "{{foo}}" did not match any lineStartsAfter rule'
+];
+```
+
+## Type Reference
+
+### MarkerRecoverySelector
+
+```typescript
+type MarkerRecoverySelector =
+  | { type: 'rule_indices'; indices: number[] }
+  | { type: 'lineStartsAfter_patterns'; match?: 'exact' | 'normalized'; patterns: string[] }
+  | { type: 'predicate'; predicate: (rule: SplitRule, index: number) => boolean };
+```
+
+### MarkerRecoveryRun
+
+```typescript
+type MarkerRecoveryRun = {
+  options: SegmentationOptions;
+  pages: Page[];
+  segments: Segment[];
+  selector: MarkerRecoverySelector;
+};
+```
+
+### MarkerRecoveryReport
+
+```typescript
+type MarkerRecoveryReport = {
+  summary: {
+    mode: 'rerun_only' | 'best_effort_then_rerun';
+    recovered: number;
+    totalSegments: number;
+    unchanged: number;
+    unresolved: number;
+  };
+  byRun?: Array<{
+    recovered: number;
+    runIndex: number;
+    totalSegments: number;
+    unresolved: number;
+  }>;
+  details: Array<{
+    from: number;
+    originalStartPreview: string;
+    recoveredPrefixPreview?: string;
+    recoveredStartPreview?: string;
+    segmentIndex: number;
+    status: 'recovered' | 'skipped_idempotent' | 'unchanged' | 'unresolved_alignment' | 'unresolved_selector';
+    strategy: 'rerun' | 'stage1' | 'none';
+    to?: number;
+    notes?: string[];
+  }>;
+  errors: string[];
+  warnings: string[];
+};
+```
+
+## How Recovery Works
+
+### Rerun Strategy
+
+1. **Convert rules**: Selected `lineStartsAfter` rules are converted to `lineStartsWith`
+2. **Re-segment**: `segmentPages()` runs with the modified rules
+3. **Align segments**: Each original segment is matched to its corresponding "fixed" segment using:
+   - Exact content match (score: 100)
+   - Exact suffix match where `fixed.content.endsWith(original.content)` (score: 90-120)
+   - Normalized suffix match after whitespace/NFKC normalization (score: 70-90)
+4. **Merge content**: If alignment succeeds, replace `original.content` with `fixed.content`
+
+### Best-Effort Strategy (optional)
+
+Before rerun, attempts conservative anchor-based recovery:
+
+1. **Find unique anchor**: Search for a unique prefix of `segment.content` in the page range's output content
+2. **Find line start**: Locate the line start (after `\n`) before the anchor position
+3. **Match marker**: Check if any selected rule's marker pattern matches at the line start
+4. **Prepend marker**: If found and not already present, prepend marker + any whitespace gap to content
+
+This approach is faster but conservative (only recovers when confident). Unresolved segments fall back to rerun.
+
+## Notes
+
+- Recovery is deterministic when using `mode: 'rerun_only'`
+- `lineStartsAfter` strips markers via internal `contentStartOffset` during segment construction
+- Recovery reruns segmentation with converted rules, so all upstream preprocessing and fuzzy settings are preserved
+- Alignment uses suffix matching to detect "marker + original content" pattern
+- Ambiguous alignments (multiple candidates with similar scores) are left unresolved
+- The `best_effort_then_rerun` mode is useful for large books where full rerun is expensive
+- Always check `report.errors` and `report.warnings` for selector issues

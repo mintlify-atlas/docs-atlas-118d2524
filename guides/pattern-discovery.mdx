@@ -1,0 +1,317 @@
+---
+title: Pattern Discovery
+description: Automatically discover segmentation patterns using analyzeCommonLineStarts and analyzeRepeatingSequences
+---
+
+## Overview
+
+Before writing segmentation rules, you can use flappa-doormal's analysis helpers to automatically discover common patterns in your text. This is faster than manually inspecting pages and doesn't require an LLM.
+
+## Line-Start Analysis
+
+Use `analyzeCommonLineStarts()` for structured text with line breaks (hadith collections, fiqh books, etc.):
+
+```typescript
+import { analyzeCommonLineStarts } from 'flappa-doormal';
+
+const patterns = analyzeCommonLineStarts(pages);
+// [
+//   { pattern: "{{numbered}}", count: 1234, examples: [...] },
+//   { pattern: "{{bab}}", count: 89, examples: [...] },
+//   ...
+// ]
+```
+
+### Sorting Strategies
+
+<Tabs>
+  <Tab title="By Frequency">
+    Get the most common patterns first:
+
+    ```typescript
+    const topByCount = analyzeCommonLineStarts(pages, {
+      sortBy: 'count',
+      topK: 20
+    });
+
+    // Example output:
+    // [{ pattern: "{{numbered}}", count: 1200 }, ...]
+    ```
+  </Tab>
+  <Tab title="By Specificity">
+    Get the most specific patterns first (default):
+
+    ```typescript
+    const topBySpecificity = analyzeCommonLineStarts(pages, {
+      sortBy: 'specificity',
+      topK: 20
+    });
+
+    // Example output:
+    // [{ pattern: "{{raqms}}\\s*{{dash}}\\s*{{naql}}", count: 42 }, ...]
+    ```
+  </Tab>
+</Tabs>
+
+### Filtering Lines
+
+Analyze only specific line types:
+
+```typescript
+// Only analyze Markdown headings
+const headingVariants = analyzeCommonLineStarts(pages, {
+  lineFilter: (line) => line.startsWith('##'),
+  sortBy: 'count',
+  topK: 40
+});
+
+// Only analyze lines with Arabic numerals
+const arabicNumLines = analyzeCommonLineStarts(pages, {
+  lineFilter: (line) => /^[٠-٩]/.test(line),
+  sortBy: 'count'
+});
+```
+
+### Custom Prefix Matchers
+
+Consume syntactic prefixes before tokenization:
+
+```typescript
+// Support markdown blockquotes + headings
+const quoted = analyzeCommonLineStarts(pages, {
+  lineFilter: (line) => line.startsWith('>') || line.startsWith('#'),
+  prefixMatchers: [/^>+/u, /^#+/u],
+  sortBy: 'count'
+});
+
+// See what comes AFTER the prefix marker
+// e.g., "## {{bab}}", "## {{numbered}}", etc.
+```
+
+### Whitespace Representation
+
+<Tabs>
+  <Tab title="Regex (default)">
+    Use `\\s*` placeholders between tokens:
+
+    ```typescript
+    const patterns = analyzeCommonLineStarts(pages, {
+      whitespace: 'regex'
+    });
+
+    // Output: "{{raqms}}\\s*{{dash}}\\s*"
+    ```
+  </Tab>
+  <Tab title="Space">
+    Use literal single spaces:
+
+    ```typescript
+    const patterns = analyzeCommonLineStarts(pages, {
+      whitespace: 'space'
+    });
+
+    // Output: "{{raqms}} {{dash}} "
+    ```
+  </Tab>
+</Tabs>
+
+<Note>
+The `whitespace: 'space'` option is useful if you don't want `\\s` to match newlines when reusing patterns.
+</Note>
+
+### Diacritic Normalization
+
+By default, analysis normalizes Arabic diacritics so patterns match diacritized text:
+
+```typescript
+const patterns = analyzeCommonLineStarts(pages, {
+  normalizeArabicDiacritics: true // default
+});
+
+// "وأَخْبَرَنَا" → matches "{{naql}}"
+```
+
+## Repeating Sequence Analysis
+
+For continuous text without line breaks (prose, commentary, etc.), use `analyzeRepeatingSequences()`:
+
+```typescript
+import { analyzeRepeatingSequences } from 'flappa-doormal';
+
+const patterns = analyzeRepeatingSequences(pages, {
+  minElements: 2,
+  maxElements: 4,
+  minCount: 3,
+  topK: 20
+});
+
+// [{ pattern: "{{naql}}\\s*{{harf}}", count: 42, examples: [...] }, ...]
+```
+
+### Key Options
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `minElements` | 1 | Minimum N-gram size |
+| `maxElements` | 3 | Maximum N-gram size |
+| `minCount` | 3 | Minimum occurrences to include |
+| `topK` | 20 | Maximum patterns to return |
+| `requireToken` | `true` | Only patterns containing `{{tokens}}` |
+| `normalizeArabicDiacritics` | `true` | Ignore diacritics when matching |
+
+### Example: Continuous Arabic Text
+
+```typescript
+import { analyzeRepeatingSequences, segmentPages } from 'flappa-doormal';
+
+const pages = [
+  { id: 1, content: 'حدثنا أحمد بن محمد عن عمر قال سمعت النبي حدثنا خالد' },
+  { id: 2, content: 'حدثنا سعيد بن جبير عن ابن عباس أخبرنا يوسف' },
+];
+
+// Discover repeating patterns
+const patterns = analyzeRepeatingSequences(pages, { minCount: 2, topK: 10 });
+// [{ pattern: '{{naql}}', count: 5, examples: [...] }]
+
+// Build rules from discovered patterns
+const rules = patterns
+  .filter(p => p.count >= 3)
+  .map(p => ({
+    lineStartsWith: [p.pattern],
+    split: 'at' as const,
+    fuzzy: true
+  }));
+
+// Segment using discovered rules
+const segments = segmentPages(pages, { rules });
+```
+
+## Analysis → Segmentation Workflow
+
+<Steps>
+  <Step title="Run Analysis">
+    Use `analyzeCommonLineStarts` for structured text or `analyzeRepeatingSequences` for continuous prose.
+  </Step>
+  <Step title="Filter Results">
+    Remove low-frequency patterns or patterns that don't match your domain.
+  </Step>
+  <Step title="Add Named Captures">
+    Enhance patterns with `:name` suffixes to extract metadata.
+
+    ```typescript
+    // Before: "{{raqms}} {{dash}} "
+    // After:  "{{raqms:num}} {{dash}} "
+    ```
+  </Step>
+  <Step title="Build Rules">
+    Convert patterns to `SplitRule` objects.
+  </Step>
+  <Step title="Run Segmentation">
+    Pass rules to `segmentPages()`.
+  </Step>
+</Steps>
+
+### Example: Numbered Hadith Collection
+
+```typescript
+import { analyzeCommonLineStarts, segmentPages } from 'flappa-doormal';
+
+const pages = [
+  { id: 1, content: '٦٦٩٦ - حَدَّثَنَا أَبُو بَكْرٍ\n٦٦٩٧ - أَخْبَرَنَا عُمَرُ' },
+  { id: 2, content: '٦٦٩٨ - حَدَّثَنِي مُحَمَّدٌ' },
+];
+
+// Step 1: Discover patterns
+const patterns = analyzeCommonLineStarts(pages, { topK: 10, minCount: 2 });
+// [{ pattern: '{{raqms}}\\s*{{dash}}', count: 3, examples: [...] }]
+
+// Step 2: Add named captures
+const topPattern = patterns[0]?.pattern ?? '{{raqms}} {{dash}} ';
+const rules = [{
+  lineStartsAfter: [topPattern.replace('{{raqms}}', '{{raqms:num}}')],
+  split: 'at' as const,
+  meta: { type: 'hadith' }
+}];
+
+// Step 3: Segment
+const segments = segmentPages(pages, { rules });
+// [
+//   { content: 'حَدَّثَنَا أَبُو بَكْرٍ...', meta: { type: 'hadith', num: '٦٦٩٦' } },
+//   { content: 'أَخْبَرَنَا عُمَرُ قَالَ', meta: { type: 'hadith', num: '٦٦٩٧' } },
+//   ...
+// ]
+```
+
+## Inspecting Examples
+
+Each pattern includes real examples from your text:
+
+```typescript
+const patterns = analyzeCommonLineStarts(pages, { maxExamples: 3 });
+
+patterns.forEach(p => {
+  console.log(`Pattern: ${p.pattern}`);
+  console.log(`Count: ${p.count}`);
+  console.log('Examples:');
+  p.examples.forEach(ex => {
+    console.log(`  Page ${ex.pageId}: ${ex.line}`);
+  });
+});
+```
+
+## Handling Brackets in Patterns
+
+<Warning>
+`analyzeCommonLineStarts()` returns **template-like** signatures that intentionally do NOT escape literal `()` / `[]`.
+
+When using patterns in `lineStartsWith`, `lineStartsAfter`, or `template` rules, brackets are auto-escaped. But if you use them in raw `regex` rules, you may need to escape manually.
+</Warning>
+
+```typescript
+// Pattern from analysis: "(ح) {{raqms}}"
+
+// ✅ Works in template patterns (auto-escaped)
+{ lineStartsWith: ['(ح) {{raqms}}'] }
+
+// ❌ Breaks in raw regex (needs manual escaping)
+{ regex: '^(ح) [٠-٩]+' } // ERROR: ( is a capturing group
+
+// ✅ Manually escaped for raw regex
+{ regex: '^\\(ح\\) [٠-٩]+' }
+```
+
+## Best Practices
+
+<AccordionGroup>
+  <Accordion title="Start with High-Frequency Patterns">
+    Use `sortBy: 'count'` to find the most common patterns first. These are usually the most important structural markers.
+  </Accordion>
+  <Accordion title="Filter by Minimum Count">
+    Set `minCount: 5` or higher to filter out noise and one-off patterns.
+  </Accordion>
+  <Accordion title="Use Page Constraints">
+    If your book has front matter or appendices with different structure, analyze only the main content:
+
+    ```typescript
+    const mainContent = pages.filter(p => p.id >= 10 && p.id <= 500);
+    const patterns = analyzeCommonLineStarts(mainContent);
+    ```
+  </Accordion>
+  <Accordion title="Combine with Manual Inspection">
+    Analysis is a starting point. Always inspect a few pages manually to verify patterns make sense.
+  </Accordion>
+</AccordionGroup>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Segmenting Hadith" icon="book" href="/guides/segmenting-hadith">
+    Apply discovered patterns to segment hadith collections
+  </Card>
+  <Card title="Metadata Extraction" icon="database" href="/guides/metadata-extraction">
+    Enhance patterns with named captures
+  </Card>
+  <Card title="Validation" icon="check" href="/guides/validation">
+    Validate discovered patterns produce correct output
+  </Card>
+</CardGroup>
