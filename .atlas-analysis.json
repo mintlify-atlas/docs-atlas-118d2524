@@ -1,0 +1,146 @@
+{
+  "projectType": "sdk-library",
+  "projectName": "Flappa Doormal",
+  "projectDescription": "Declarative Arabic text segmentation library with template-based pattern matching",
+  "theme": "mint",
+  "primaryColor": "#10b981",
+  "lightColor": "#34d399",
+  "darkColor": "#059669",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "installation",
+              "quickstart"
+            ]
+          },
+          {
+            "group": "Core Concepts",
+            "pages": [
+              "concepts/template-syntax",
+              "concepts/split-rules",
+              "concepts/tokens",
+              "concepts/fuzzy-matching",
+              "concepts/page-tracking"
+            ]
+          },
+          {
+            "group": "Guides",
+            "pages": [
+              "guides/segmenting-hadith",
+              "guides/pattern-discovery",
+              "guides/breakpoints",
+              "guides/preprocessing",
+              "guides/metadata-extraction",
+              "guides/validation"
+            ]
+          },
+          {
+            "group": "Advanced",
+            "pages": [
+              "advanced/optimization",
+              "advanced/recovery",
+              "advanced/debugging",
+              "advanced/performance"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Core Functions",
+            "pages": [
+              "api/segment-pages",
+              "api/validate-segments"
+            ]
+          },
+          {
+            "group": "Pattern Discovery",
+            "pages": [
+              "api/analyze-line-starts",
+              "api/analyze-sequences",
+              "api/detect-patterns"
+            ]
+          },
+          {
+            "group": "Rule Management",
+            "pages": [
+              "api/optimize-rules",
+              "api/validate-rules"
+            ]
+          },
+          {
+            "group": "Token System",
+            "pages": [
+              "api/tokens",
+              "api/token-utilities"
+            ]
+          },
+          {
+            "group": "Preprocessing",
+            "pages": [
+              "api/preprocess-transforms"
+            ]
+          },
+          {
+            "group": "Recovery",
+            "pages": [
+              "api/recovery-utilities"
+            ]
+          },
+          {
+            "group": "Types",
+            "pages": [
+              "api/types/split-rule",
+              "api/types/segmentation-options",
+              "api/types/breakpoint",
+              "api/types/segment"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Declarative template syntax with {{token}} placeholders",
+    "Arabic-aware fuzzy matching for diacritic variations",
+    "Named capture groups for automatic metadata extraction",
+    "Multi-page segment tracking and attribution",
+    "Breakpoint processing for segment size control",
+    "Pattern discovery and auto-detection tools",
+    "Rule optimization and validation",
+    "Text preprocessing transforms for OCR cleanup",
+    "Error recovery for mistaken rule configurations",
+    "Debug provenance tracking"
+  ],
+  "publicApiSurface": [
+    "segmentPages",
+    "validateSegments",
+    "Token",
+    "analyzeCommonLineStarts",
+    "analyzeRepeatingSequences",
+    "detectTokenPatterns",
+    "suggestPatternConfig",
+    "optimizeRules",
+    "validateRules",
+    "formatValidationReport",
+    "expandTokens",
+    "expandTokensWithCaptures",
+    "applyTokenMappings",
+    "stripTokenMappings",
+    "getAvailableTokens",
+    "removeZeroWidth",
+    "condenseEllipsis",
+    "fixTrailingWaw",
+    "recoverMistakenLineStartsAfterMarkers",
+    "makeDiacriticInsensitive",
+    "escapeTemplateBrackets"
+  ]
+}
